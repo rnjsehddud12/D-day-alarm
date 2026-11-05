@@ -1,5 +1,6 @@
 # Measures idle resource use of the running app. Targets: docs/SPEC.md section 10.
-# The venv python.exe is a launcher that spawns the real interpreter, so the whole process tree is summed.
+# Runs with pythonw.exe, the same way autostart does (no console window).
+# The venv pythonw.exe is a launcher that spawns the real interpreter, so the whole process tree is summed.
 # Uses a temporary data folder, so real data is never touched.
 # This file stays ASCII because Windows PowerShell 5.1 misreads UTF-8 scripts without a BOM.
 #
@@ -11,7 +12,7 @@ param(
 )
 
 $root = Split-Path -Parent $PSScriptRoot
-$python = Join-Path $root ".venv\Scripts\python.exe"
+$python = Join-Path $root ".venv\Scripts\pythonw.exe"
 $dataDir = Join-Path ([IO.Path]::GetTempPath()) ("dday-measure-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $dataDir | Out-Null
 if ($DataFile) { Copy-Item $DataFile (Join-Path $dataDir "data.json") }
@@ -41,7 +42,7 @@ function Get-Sample([int]$rootId) {
 }
 
 $env:DDAY_ALARM_DATA_DIR = $dataDir
-$process = Start-Process -FilePath $python -ArgumentList "-m", "dday_alarm" -PassThru -WindowStyle Hidden
+$process = Start-Process -FilePath $python -ArgumentList "-m", "dday_alarm" -PassThru
 try {
     Start-Sleep -Seconds $SettleSeconds
     $before = Get-Sample $process.Id

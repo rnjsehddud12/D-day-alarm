@@ -11,9 +11,10 @@ from dday_alarm.logic import (
     dday_info,
     dday_label,
     sorted_active_projects,
+    update_settings,
     urgency_for_days,
 )
-from dday_alarm.models import Milestone, Project, ProjectStatus
+from dday_alarm.models import AppData, Milestone, Project, ProjectStatus, Settings
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 11, 4, 14, 20, tzinfo=KST)
@@ -78,6 +79,46 @@ def test_days_until_uses_calendar_dates(due, now, expected):
 )
 def test_dday_label(due, now, expected):
     assert dday_label(due, now) == expected
+
+
+@pytest.mark.parametrize(
+    ("due", "now", "expected"),
+    [
+        pytest.param(at(11, 4, 17, 40), NOW, "D-DAY 3시간 20분", id="hours-and-minutes"),
+        pytest.param(at(11, 4, 15, 20), NOW, "D-DAY 1시간", id="exact-hour-omits-zero-minutes"),
+        pytest.param(at(11, 4, 14, 40), NOW, "D-DAY 20분", id="under-an-hour"),
+        pytest.param(at(11, 4, 14, 21), NOW, "D-DAY 1분", id="one-minute"),
+        pytest.param(at(11, 4, 14, 20, 30), NOW, "D-DAY 1분", id="seconds-round-up-not-zero"),
+        pytest.param(at(11, 4, 15, 19, 30), NOW, "D-DAY 1시간", id="rounds-up-to-full-hour"),
+        pytest.param(at(11, 4, 23, 59), at(11, 4, 0, 0), "D-DAY 23시간 59분", id="longest"),
+        pytest.param(at(11, 4, 14, 20), NOW, "D-DAY", id="exactly-due"),
+        pytest.param(at(11, 4, 9, 0), NOW, "D-DAY", id="time-passed"),
+        pytest.param(at(11, 5, 0, 30), at(11, 4, 23, 50), "D-1", id="tomorrow-stays-calendar"),
+        pytest.param(at(11, 1), NOW, "D+3", id="overdue-unaffected"),
+    ],
+)
+def test_dday_label_with_minutes_shows_time_left_only_on_the_day(due, now, expected):
+    assert dday_label(due, now, show_minutes=True) == expected
+
+
+def test_dday_label_shows_deadline_time_when_minutes_are_off():
+    assert dday_label(at(11, 4, 17, 40), NOW, show_minutes=False) == "D-DAY 17:40"
+
+
+def test_dday_info_passes_minutes_option():
+    item = project("가", milestone(at(11, 4, 14, 40)))
+
+    assert dday_info(item, NOW, show_minutes=True).label == "D-DAY 20분"
+    assert dday_info(item, NOW).label == "D-DAY 14:40"
+
+
+def test_update_settings_changes_only_given_fields():
+    data = AppData(settings=Settings(max_visible=5))
+
+    update_settings(data, always_on_top=False)
+
+    assert data.settings.always_on_top is False
+    assert data.settings.max_visible == 5
 
 
 @pytest.mark.parametrize(

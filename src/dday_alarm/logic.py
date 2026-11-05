@@ -4,11 +4,13 @@
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from enum import StrEnum
+from math import ceil
+from typing import Any
 
-from dday_alarm.models import Milestone, Project, ProjectStatus
+from dday_alarm.models import AppData, Milestone, Project, ProjectStatus
 
 NO_DUE_LABEL = "기한 없음"
 ALL_DONE_LABEL = "완료 처리?"
@@ -42,15 +44,28 @@ def days_until(due: datetime, now: datetime) -> int:
     return (due.astimezone(now.tzinfo).date() - now.date()).days
 
 
-def dday_label(due: datetime, now: datetime) -> str:
+def _remaining_text(remaining: timedelta) -> str:
+    # 올림해서 마감 전에 "0분"이 나오지 않게 한다.
+    hours, minutes = divmod(ceil(remaining.total_seconds() / 60), 60)
+    if hours and minutes:
+        return f"{hours}시간 {minutes}분"
+    if hours:
+        return f"{hours}시간"
+    return f"{minutes}분"
+
+
+def dday_label(due: datetime, now: datetime, show_minutes: bool = False) -> str:
+    """show_minutes가 켜져 있으면 D-day 당일에 마감 시각 대신 남은 시간을 보여준다."""
     days = days_until(due, now)
     if days > 0:
         return f"D-{days}"
     if days < 0:
         return f"D+{-days}"
-    if due > now:
-        return f"D-DAY {due.astimezone(now.tzinfo):%H:%M}"
-    return "D-DAY"
+    if due <= now:
+        return "D-DAY"
+    if show_minutes:
+        return f"D-DAY {_remaining_text(due - now)}"
+    return f"D-DAY {due.astimezone(now.tzinfo):%H:%M}"
 
 
 def urgency_for_days(days: int) -> Urgency:
@@ -71,7 +86,7 @@ def current_milestone(project: Project) -> Milestone | None:
     return min(pending, key=lambda milestone: milestone.due, default=None)
 
 
-def dday_info(project: Project, now: datetime) -> DdayInfo:
+def dday_info(project: Project, now: datetime, show_minutes: bool = False) -> DdayInfo:
     milestone = current_milestone(project)
     if milestone is None:
         label = ALL_DONE_LABEL if project.milestones else NO_DUE_LABEL
@@ -80,7 +95,7 @@ def dday_info(project: Project, now: datetime) -> DdayInfo:
     return DdayInfo(
         milestone=milestone,
         days=days,
-        label=dday_label(milestone.due, now),
+        label=dday_label(milestone.due, now, show_minutes),
         urgency=urgency_for_days(days),
     )
 
@@ -95,3 +110,7 @@ def sorted_active_projects(projects: Iterable[Project]) -> list[Project]:
 
     active = (project for project in projects if project.status is ProjectStatus.ACTIVE)
     return sorted(active, key=sort_key)
+
+
+def update_settings(data: AppData, **changes: Any) -> None:
+    data.settings = replace(data.settings, **changes)

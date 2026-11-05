@@ -53,7 +53,7 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
     visible = projects[: max(1, data.settings.max_visible)]
     rows = []
     for project in visible:
-        info = dday_info(project, now)
+        info = dday_info(project, now, data.settings.dday_show_minutes)
         label = info.label
         if info.urgency is Urgency.OVERDUE:
             label = f"{label} {theme.TEXT_OVERDUE_SUFFIX}"
@@ -63,14 +63,14 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
 
 
 class OverlayWidget(QWidget):
-    def __init__(self, opacity: float = 0.92) -> None:
+    def __init__(self, opacity: float = 0.92, always_on_top: bool = True) -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, always_on_top)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         # 위젯이 뜨거나 갱신될 때 사용자가 쓰던 창의 포커스를 뺏지 않는다.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -95,6 +95,13 @@ class OverlayWidget(QWidget):
         font.setPixelSize(pixel_size)
         font.setBold(bold)
         return font
+
+    def set_always_on_top(self, enabled: bool) -> None:
+        was_visible = self.isVisible()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        # 창 플래그를 바꾸면 Qt가 창을 숨기므로 다시 보여준다.
+        if was_visible:
+            self.show()
 
     def set_content(self, rows: list[OverlayRow], more_count: int) -> None:
         """내용이 같으면 아무것도 하지 않는다. 60초 갱신 대부분이 여기서 끝난다."""

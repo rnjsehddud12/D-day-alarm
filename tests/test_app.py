@@ -1,26 +1,32 @@
+import logging
 import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QLockFile, Qt, QTimer
 from PySide6.QtNetwork import QLocalSocket
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QSystemTrayIcon
 
 from dday_alarm import app as app_module
-from dday_alarm import storage
+from dday_alarm import storage, winapi
 from dday_alarm.app import (
+    LOG_FILE_NAME,
+    LOG_MAX_BYTES,
     REFRESH_INTERVAL_MS,
     AppController,
     SingleInstance,
+    configure_logging,
     instance_lock_path,
     instance_server_name,
     load_data_or_notify,
+    log_uncaught_exception,
     tray_tooltip,
 )
-from dday_alarm.models import AppData, Milestone, Project
+from dday_alarm.models import AppData, Milestone, Project, Settings
 from dday_alarm.ui import theme
 
 KST = timezone(timedelta(hours=9))
@@ -110,9 +116,144 @@ def controller(qapp):
 def test_menu_has_new_project_hide_and_quit(controller):
     texts = [action.text() for action in controller.menu.actions() if not action.isSeparator()]
 
-    assert texts == [theme.TEXT_NEW_PROJECT, theme.TEXT_HIDE_WIDGET, theme.TEXT_QUIT]
+    assert texts == [
+        theme.TEXT_NEW_PROJECT,
+        theme.TEXT_HIDE_WIDGET,
+        theme.TEXT_ALWAYS_ON_TOP,
+        theme.TEXT_DDAY_SHOW_MINUTES,
+        theme.TEXT_AUTOSTART,
+        theme.TEXT_QUIT,
+    ]
     assert controller.tray.contextMenu() is controller.menu
     assert controller.toggle_widget_action.isEnabled()
+
+
+def test_setting_actions_start_from_saved_values(qapp):
+    settings = Settings(always_on_top=False, dday_show_minutes=True)
+    controller = AppController(AppData(settings=settings))
+
+    assert controller.always_on_top_action.isChecked() is False
+    assert controller.dday_minutes_action.isChecked() is True
+    assert not controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    controller.overlay.deleteLater()
+
+
+def test_toggling_always_on_top_applies_and_persists(controller):
+    controller.start()
+
+    controller.always_on_top_action.trigger()
+
+    assert not controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert controller.overlay.isVisible()
+    assert storage.load().data.settings.always_on_top is False
+
+
+def test_toggling_always_on_top_keeps_hidden_widget_hidden(controller):
+    controller.start()
+    controller.hide_widget()
+
+    controller.always_on_top_action.trigger()
+
+    assert not controller.overlay.isVisible()
+
+
+def test_toggling_minutes_updates_widget_and_tooltip_and_persists(qapp, monkeypatch):
+    monkeypatch.setattr(app_module, "now_local", lambda: NOW)
+    due = NOW + timedelta(hours=3, minutes=20)
+    project = Project(name="과제", color="#4F7CFF", milestones=[Milestone(title="제출", due=due)])
+    controller = AppController(AppData(projects=[project]))
+    controller.start()
+    assert controller.overlay._rows[0].label == "D-DAY 17:40"
+
+    controller.dday_minutes_action.trigger()
+
+    assert controller.overlay._rows[0].label == "D-DAY 3시간 20분"
+    assert controller.tray.toolTip().endswith("과제 D-DAY 3시간 20분")
+    assert storage.load().data.settings.dday_show_minutes is True
+    controller.refresh_timer.stop()
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_failed_settings_save_warns_and_keeps_running(controller, monkeypatch):
+    messages = []
+    monkeypatch.setattr(controller.tray, "showMessage", lambda _title, text: messages.append(text))
+
+    def fail_save(_data):
+        raise PermissionError("저장 거부")
+
+    monkeypatch.setattr(storage, "save", fail_save)
+
+    controller.dday_minutes_action.trigger()
+
+    assert messages == [theme.TEXT_SAVE_FAILED]
+    assert controller.dday_minutes_action.isChecked()
+
+
+def test_autostart_action_follows_registry(controller):
+    assert controller.autostart_action.isChecked() is False
+
+    controller.autostart_action.trigger()
+    assert winapi.is_autostart_enabled() is True
+    assert controller.autostart_action.isChecked() is True
+
+    controller.autostart_action.trigger()
+    assert winapi.is_autostart_enabled() is False
+    assert controller.autostart_action.isChecked() is False
+
+
+def test_autostart_failure_warns_and_shows_real_state(controller, monkeypatch):
+    messages = []
+    monkeypatch.setattr(controller.tray, "showMessage", lambda _title, text: messages.append(text))
+
+    def fail(_enabled):
+        raise PermissionError("레지스트리 거부")
+
+    monkeypatch.setattr(winapi, "set_autostart", fail)
+
+    controller.autostart_action.trigger()
+
+    assert messages == [theme.TEXT_AUTOSTART_FAILED]
+    assert controller.autostart_action.isChecked() is False
+
+
+def test_tray_click_brings_widget_back_but_other_clicks_do_not(controller):
+    controller.start()
+    controller.hide_widget()
+
+    controller.tray.activated.emit(QSystemTrayIcon.ActivationReason.Context)
+    assert not controller.overlay.isVisible()
+
+    controller.tray.activated.emit(QSystemTrayIcon.ActivationReason.Trigger)
+    assert controller.overlay.isVisible()
+
+
+def test_configure_logging_writes_to_bounded_file_without_console(monkeypatch):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+
+    configure_logging()
+    [handler] = root.handlers
+    try:
+        logging.getLogger("dday_alarm").info("로그 확인")
+        handler.flush()
+        assert isinstance(handler, RotatingFileHandler)
+        assert handler.maxBytes == LOG_MAX_BYTES
+        log_path = storage.data_dir() / LOG_FILE_NAME
+        assert "로그 확인" in log_path.read_text(encoding="utf-8")
+    finally:
+        handler.close()
+
+
+def test_uncaught_exception_is_written_to_log(caplog):
+    try:
+        raise RuntimeError("예상 못 한 오류")
+    except RuntimeError as error:
+        log_uncaught_exception(RuntimeError, error, error.__traceback__)
+
+    assert "예상 못 한 오류" in caplog.text
 
 
 def test_start_shows_widget_with_data(controller):

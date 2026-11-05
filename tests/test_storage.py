@@ -387,7 +387,55 @@ def test_saving_after_migration_writes_current_version(monkeypatch):
 
 def test_missing_migration_sets_file_aside(monkeypatch):
     monkeypatch.setattr(storage, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(storage, "MIGRATIONS", {})
     write_data_file(json.dumps({"schema_version": 1}))
+
+    assert storage.load().corrupt_backup is not None
+
+
+def test_v1_file_keeps_its_data_and_gains_display_settings():
+    raw = minimal_file(memo="그대로")
+    raw["settings"] = {"max_visible": 5}
+    write_data_file(json.dumps(raw))
+
+    result = storage.load()
+
+    assert result.corrupt_backup is None
+    assert result.data.settings.max_visible == 5
+    assert result.data.settings.always_on_top is True
+    assert result.data.settings.dday_show_minutes is False
+    assert result.data.projects[0].memo == "그대로"
+
+
+def test_v1_file_without_settings_gets_defaults():
+    write_data_file(json.dumps(minimal_file()))
+
+    assert storage.load().data.settings == Settings()
+
+
+def test_v1_file_upgrades_to_v2_on_next_save():
+    write_data_file(json.dumps(minimal_file()))
+
+    storage.save(storage.load().data)
+
+    saved = json.loads(storage.data_path().read_text(encoding="utf-8"))
+    assert saved["schema_version"] == 2
+    assert saved["settings"]["always_on_top"] is True
+    assert saved["settings"]["dday_show_minutes"] is False
+
+
+def test_display_settings_round_trip():
+    storage.save(AppData(settings=Settings(always_on_top=False, dday_show_minutes=True)))
+
+    settings = storage.load().data.settings
+
+    assert settings.always_on_top is False
+    assert settings.dday_show_minutes is True
+
+
+@pytest.mark.parametrize("field", ["always_on_top", "dday_show_minutes"])
+def test_display_setting_with_wrong_type_is_corrupt(field):
+    write_data_file(json.dumps({"schema_version": 2, "settings": {field: "yes"}}))
 
     assert storage.load().corrupt_backup is not None
 

@@ -14,11 +14,21 @@ from dday_alarm.models import AppData
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DATA_DIR_ENV = "DDAY_ALARM_DATA_DIR"
 
+
+def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
+    """표시 설정 추가: always_on_top, dday_show_minutes."""
+    settings = raw.get("settings", {})
+    if not isinstance(settings, dict):
+        return raw  # 형식 오류는 로드 단계에서 손상으로 처리한다.
+    defaults = {"always_on_top": True, "dday_show_minutes": False}
+    return {**raw, "settings": {**defaults, **settings}}
+
+
 # {이전 버전: 다음 버전으로 올리는 함수}. 스키마를 바꿀 때 여기에 추가한다.
-MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_v1_to_v2}
 
 # 파일 내용이 잘못되었을 때 나는 예외. OSError는 내용 문제가 아니므로 포함하지 않는다.
 _INVALID_CONTENT_ERRORS = (ValueError, TypeError, KeyError, AttributeError)

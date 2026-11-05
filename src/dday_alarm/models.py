@@ -121,6 +121,8 @@ class Settings:
     collapse_delay_ms: int = 500
     hide_on_fullscreen: bool = True
     display_mode: DisplayMode = DisplayMode.FLOATING
+    always_on_top: bool = True
+    dday_show_minutes: bool = False
     default_notify_offsets_hours: list[int] = field(default_factory=lambda: [72, 24, 3])
     position: dict[str, Any] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -135,6 +137,8 @@ class Settings:
             collapse_delay_ms=_get(data, "collapse_delay_ms", int, defaults.collapse_delay_ms),
             hide_on_fullscreen=_get(data, "hide_on_fullscreen", bool, defaults.hide_on_fullscreen),
             display_mode=_enum(data, "display_mode", DisplayMode, defaults.display_mode),
+            always_on_top=_get(data, "always_on_top", bool, defaults.always_on_top),
+            dday_show_minutes=_get(data, "dday_show_minutes", bool, defaults.dday_show_minutes),
             default_notify_offsets_hours=_checked_hours(
                 _get(
                     data,

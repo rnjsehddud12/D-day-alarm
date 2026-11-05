@@ -1,9 +1,28 @@
 import os
+import uuid
+import winreg
 
 import pytest
 
+from dday_alarm import winapi
+
 # 테스트 중에 창이나 트레이 아이콘이 실제 화면에 나타나지 않게 한다.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+TEST_REGISTRY_ROOT = r"Software\DdayAlarmTests"
+
+
+@pytest.fixture(autouse=True)
+def isolated_autostart_key(monkeypatch):
+    """모든 테스트가 임시 레지스트리 키만 쓰게 해서 실제 시작 프로그램 목록을 건드리지 않는다."""
+    key = rf"{TEST_REGISTRY_ROOT}\{uuid.uuid4().hex}"
+    monkeypatch.setattr(winapi, "RUN_KEY", key)
+    yield key
+    for path in (key, TEST_REGISTRY_ROOT):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+        except OSError:
+            pass  # 만들어진 적이 없거나 아직 다른 키가 남아 있다.
 
 
 @pytest.fixture(autouse=True)

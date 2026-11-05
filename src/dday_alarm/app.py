@@ -5,15 +5,17 @@ import logging
 import signal
 import sys
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from types import TracebackType
 
 from PySide6.QtCore import QDir, QLockFile, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from dday_alarm import __version__, storage
-from dday_alarm.logic import dday_info, sorted_active_projects
+from dday_alarm import __version__, storage, winapi
+from dday_alarm.logic import dday_info, sorted_active_projects, update_settings
 from dday_alarm.models import AppData, now_local
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
@@ -24,6 +26,8 @@ REFRESH_INTERVAL_MS = 60_000
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
 INSTANCE_CONNECT_TIMEOUT_MS = 1_000
 TRAY_ICON_SIZE = 64
+LOG_FILE_NAME = "dday_alarm.log"
+LOG_MAX_BYTES = 256 * 1024
 
 
 def instance_server_name(directory: Path) -> str:
@@ -84,7 +88,8 @@ def tray_tooltip(data: AppData, now: datetime) -> str:
     if not projects:
         return f"{theme.APP_NAME}\n{theme.TEXT_NO_PROJECTS}"
     top = projects[0]
-    return f"{theme.APP_NAME}\n{top.name} {dday_info(top, now).label}"
+    label = dday_info(top, now, data.settings.dday_show_minutes).label
+    return f"{theme.APP_NAME}\n{top.name} {label}"
 
 
 def create_tray_icon() -> QIcon:
@@ -111,12 +116,28 @@ class AppController(QObject):
     def __init__(self, data: AppData, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._data = data
-        self.overlay = OverlayWidget(data.settings.opacity)
+        self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
 
         # 연결할 화면이 생기기 전까지 비활성으로 둔다 (ROADMAP v0.1 6번).
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self, enabled=False)
         self.toggle_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self)
         self.toggle_widget_action.triggered.connect(self.toggle_widget)
+        # 설정 창이 생기기 전까지 트레이 메뉴에서 바꾼다 (ROADMAP v0.3).
+        self.always_on_top_action = QAction(
+            theme.TEXT_ALWAYS_ON_TOP, self, checkable=True, checked=data.settings.always_on_top
+        )
+        self.always_on_top_action.triggered.connect(self.set_always_on_top)
+        self.dday_minutes_action = QAction(
+            theme.TEXT_DDAY_SHOW_MINUTES,
+            self,
+            checkable=True,
+            checked=data.settings.dday_show_minutes,
+        )
+        self.dday_minutes_action.triggered.connect(self.set_dday_show_minutes)
+        self.autostart_action = QAction(
+            theme.TEXT_AUTOSTART, self, checkable=True, checked=winapi.is_autostart_enabled()
+        )
+        self.autostart_action.triggered.connect(self.set_autostart)
         self.quit_action = QAction(theme.TEXT_QUIT, self)
         self.quit_action.triggered.connect(QApplication.quit)
 
@@ -125,10 +146,15 @@ class AppController(QObject):
         self.menu.addAction(self.new_project_action)
         self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
+        self.menu.addAction(self.always_on_top_action)
+        self.menu.addAction(self.dday_minutes_action)
+        self.menu.addAction(self.autostart_action)
+        self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
 
         self.tray = QSystemTrayIcon(create_tray_icon(), self)
         self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self._on_tray_activated)
         # 종료 뒤 작업 표시줄에 유령 아이콘이 남지 않게 한다.
         QApplication.instance().aboutToQuit.connect(self.tray.hide)
 
@@ -169,6 +195,37 @@ class AppController(QObject):
     def on_second_launch(self) -> None:
         self.show_widget()
 
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        # 항상 위 설정을 끄면 위젯이 다른 창에 가려지므로 아이콘 클릭으로 다시 불러온다.
+        if reason is QSystemTrayIcon.ActivationReason.Trigger:
+            self.show_widget()
+
+    def set_always_on_top(self, enabled: bool) -> None:
+        update_settings(self._data, always_on_top=enabled)
+        self.overlay.set_always_on_top(enabled)
+        self._save()
+
+    def set_dday_show_minutes(self, enabled: bool) -> None:
+        update_settings(self._data, dday_show_minutes=enabled)
+        self.refresh()
+        self._save()
+
+    def set_autostart(self, enabled: bool) -> None:
+        try:
+            winapi.set_autostart(enabled)
+        except OSError:
+            logger.exception("컴퓨터 시작 시 실행 설정을 바꾸지 못했습니다")
+            self.tray.showMessage(theme.APP_NAME, theme.TEXT_AUTOSTART_FAILED)
+        # 메뉴 체크 표시는 항상 레지스트리의 실제 상태를 따른다.
+        self.autostart_action.setChecked(winapi.is_autostart_enabled())
+
+    def _save(self) -> None:
+        try:
+            storage.save(self._data)
+        except OSError:
+            logger.exception("data.json을 저장하지 못했습니다")
+            self.tray.showMessage(theme.APP_NAME, theme.TEXT_SAVE_FAILED)
+
 
 def load_data_or_notify() -> AppData | None:
     """데이터를 읽고 문제가 있으면 사용자에게 알린다. 계속 실행할 수 없으면 None."""
@@ -189,8 +246,40 @@ def load_data_or_notify() -> AppData | None:
     return result.data
 
 
+def configure_logging() -> None:
+    """자동 실행은 콘솔이 없으므로 파일에 남긴다. 파일 크기는 회전으로 제한한다."""
+    handlers: list[logging.Handler] = []
+    # pythonw로 실행하면 sys.stderr가 None이다.
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
+    try:
+        storage.data_dir().mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                storage.data_dir() / LOG_FILE_NAME,
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=1,
+                encoding="utf-8",
+            )
+        )
+    except OSError:
+        pass  # 로그를 못 남겨도 앱은 실행한다.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+    )
+    sys.excepthook = log_uncaught_exception
+
+
+def log_uncaught_exception(
+    exc_type: type[BaseException], exc: BaseException, traceback: TracebackType | None
+) -> None:
+    logger.critical("처리되지 않은 예외", exc_info=(exc_type, exc, traceback))
+
+
 def run() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    configure_logging()
     # Qt 이벤트 루프 안에서는 파이썬 시그널 처리기가 돌지 않아 Ctrl+C가 먹지 않는다.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
