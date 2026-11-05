@@ -215,6 +215,28 @@ def test_collapse_does_not_reopen_while_cursor_stays_on_widget(qtbot, controller
     qtbot.waitUntil(lambda: controller.shell.mode is Mode.LIST, timeout=2000)
 
 
+def test_pressing_on_widget_cancels_pending_hover(qtbot, make_controller):
+    controller = make_controller(project("가", 1), hover_expand_ms=50)
+    enter(controller.overlay)
+
+    controller.overlay.pressed.emit()
+    qtbot.wait(90)
+
+    assert controller.shell.mode is Mode.COLLAPSED
+
+
+def test_panel_opens_at_dragged_position(make_controller):
+    controller = make_controller(project("가", 1))
+    area = QApplication.primaryScreen().availableGeometry()
+    controller.overlay.set_custom_position(QPoint(area.left() + 500, area.top() + 60))
+
+    controller.shell.show_list(pinned=True)
+
+    panel = controller.shell.panel.frameGeometry()
+    assert panel.top() == area.top() + 60
+    assert panel.right() == controller.overlay.frameGeometry().right()
+
+
 def test_list_shows_all_active_projects_with_count(qtbot, make_controller):
     controller = make_controller(*[project(f"p{i}", i + 1) for i in range(6)], max_visible=2)
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QDate, QLockFile, QPoint, Qt, QTimer
 from PySide6.QtNetwork import QLocalSocket
-from PySide6.QtWidgets import QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
 from dday_alarm import app as app_module
 from dday_alarm import launcher, storage, winapi
@@ -25,6 +25,7 @@ from dday_alarm.app import (
     instance_server_name,
     load_data_or_notify,
     log_uncaught_exception,
+    position_from_settings,
     tray_tooltip,
 )
 from dday_alarm.logic import find_project
@@ -133,6 +134,7 @@ def test_menu_has_new_project_hide_and_quit(controller):
         theme.TEXT_ALWAYS_ON_TOP,
         theme.TEXT_DDAY_SHOW_MINUTES,
         theme.TEXT_AUTOSTART,
+        theme.TEXT_RESET_POSITION,
         theme.TEXT_QUIT,
     ]
     assert controller.tray.contextMenu() is controller.menu
@@ -629,6 +631,46 @@ def test_choosing_edit_in_row_menu_edits_that_project(qapp, controller):
 
     assert storage.load().data.projects[0].name == "메뉴로 수정"
     assert controller.overlay._rows[0].name == "메뉴로 수정"
+
+
+def test_dragged_position_is_saved_and_restored_after_restart(qapp, controller):
+    area = QApplication.primaryScreen().availableGeometry()
+    target = QPoint(area.left() + 40, area.top() + 50)
+
+    controller.overlay.set_custom_position(target)
+    controller.overlay.moved.emit(target)
+
+    saved = storage.load().data
+    assert (saved.settings.position["x"], saved.settings.position["y"]) == (target.x(), target.y())
+    restored = AppController(saved)
+    assert restored.overlay.pos() == target
+    restored.overlay.deleteLater()
+
+
+def test_reset_position_returns_to_corner_and_clears_setting(qapp):
+    area = QApplication.primaryScreen().availableGeometry()
+    position = {"screen": "", "x": area.left() + 40, "y": area.top() + 50}
+    controller = AppController(AppData(settings=Settings(position=position)))
+    assert controller.overlay.pos() == QPoint(position["x"], position["y"])
+
+    controller.reset_position_action.trigger()
+
+    assert controller.overlay.frameGeometry().right() == area.right() - 16
+    assert controller._data.settings.position is None
+    assert storage.load().data.settings.position is None
+    controller.overlay.deleteLater()
+
+
+@pytest.mark.parametrize(
+    "position",
+    [None, {}, {"x": 1}, {"x": "1", "y": 2}, {"x": True, "y": 2}],
+)
+def test_bad_saved_position_means_default_position(position):
+    assert position_from_settings(position) is None
+
+
+def test_valid_saved_position():
+    assert position_from_settings({"screen": "A", "x": -5, "y": 7}) == QPoint(-5, 7)
 
 
 def test_setting_actions_start_from_saved_values(qapp):

@@ -7,7 +7,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -27,6 +27,7 @@ from dday_alarm.ui import theme
 from dday_alarm.ui.views import dday_text
 
 SCREEN_MARGIN = 16
+DRAG_THRESHOLD = 5
 WIDTH = 300
 PADDING = 6
 ROW_HEIGHT = 30
@@ -72,6 +73,8 @@ class OverlayWidget(QWidget):
     row_clicked = Signal(str)  # 프로젝트 id
     hover_entered = Signal()
     hover_left = Signal()
+    pressed = Signal()  # 누르는 동안 호버로 펼쳐지면 드래그와 클릭을 방해한다.
+    moved = Signal(QPoint)  # 드래그가 끝난 위치
     new_project_requested = Signal()  # 빈 상태를 클릭했을 때
     background_context_requested = Signal(QPoint)  # 행이 아닌 곳을 우클릭했을 때, 화면 좌표
 
@@ -90,6 +93,10 @@ class OverlayWidget(QWidget):
         self._rows: list[OverlayRow] = []
         self._more_count = 0
         self._pressed_row: int | None = None
+        self._custom_position: QPoint | None = None
+        self._dragging = False
+        self._drag_start_global: QPoint | None = None
+        self._drag_start_position = QPoint()
         # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
         self._background = QColor(*theme.OVERLAY_BACKGROUND_RGB, max(1, round(opacity * 255)))
         self._border = QColor(*theme.OVERLAY_BORDER_RGBA)
@@ -142,14 +149,37 @@ class OverlayWidget(QWidget):
         if self._more_count:
             height += MORE_HEIGHT
         self.setFixedSize(WIDTH, height)
-        self.move_to_corner()
+        self.place()
 
-    def move_to_corner(self) -> None:
-        screen = QGuiApplication.primaryScreen()
-        if screen is None:
+    def set_custom_position(self, position: QPoint | None) -> None:
+        self._custom_position = position
+        self.place()
+
+    def has_custom_position(self) -> bool:
+        return self._custom_position is not None
+
+    def place(self) -> None:
+        """사용자가 옮긴 자리에 둔다. 그 모니터가 없으면 기본 위치로 간다.
+
+        옮긴 자리는 지우지 않으므로 모니터를 다시 연결하면 돌아온다.
+        """
+        if self._dragging:
             return
-        area = screen.availableGeometry()
+        custom = self._custom_position
+        screen = QGuiApplication.screenAt(custom) if custom is not None else None
+        if screen is not None:
+            self.move(self._clamped(custom, screen.availableGeometry()))
+            return
+        primary = QGuiApplication.primaryScreen()
+        if primary is None:
+            return
+        area = primary.availableGeometry()
         self.move(area.right() + 1 - self.width() - SCREEN_MARGIN, area.top() + SCREEN_MARGIN)
+
+    def _clamped(self, position: QPoint, area: QRect) -> QPoint:
+        x = max(area.left(), min(position.x(), area.right() + 1 - self.width()))
+        y = max(area.top(), min(position.y(), area.bottom() + 1 - self.height()))
+        return QPoint(x, y)
 
     def _watch_screens(self) -> None:
         # 항상 켜져 있으므로 모니터를 뽑거나 작업 표시줄을 옮겨도 화면 안에 있어야 한다.
@@ -160,14 +190,12 @@ class OverlayWidget(QWidget):
         self._on_primary_screen_changed(QGuiApplication.primaryScreen())
 
     def _on_screens_changed(self, _screen: QScreen) -> None:
-        self.move_to_corner()
+        self.place()
 
     def _on_primary_screen_changed(self, screen: QScreen | None) -> None:
         if screen is not None:
-            screen.availableGeometryChanged.connect(
-                self.move_to_corner, Qt.ConnectionType.UniqueConnection
-            )
-        self.move_to_corner()
+            screen.availableGeometryChanged.connect(self.place, Qt.ConnectionType.UniqueConnection)
+        self.place()
 
     def _row_index_at(self, y: int) -> int | None:
         index = (y - PADDING) // ROW_HEIGHT
@@ -201,9 +229,30 @@ class OverlayWidget(QWidget):
         if event.button() is Qt.MouseButton.LeftButton:
             self._pressed_empty = not self._rows
             self._pressed_row = self._row_index_at(int(event.position().y()))
+            self._drag_start_global = event.globalPosition().toPoint()
+            self._drag_start_position = self.pos()
+            self.pressed.emit()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        # 마우스 추적을 켜지 않았으므로 버튼을 누른 동안에만 온다.
+        if self._drag_start_global is None:
+            return
+        delta = event.globalPosition().toPoint() - self._drag_start_global
+        if not self._dragging and delta.manhattanLength() < DRAG_THRESHOLD:
+            return
+        self._dragging = True
+        self.move(self._drag_start_position + delta)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() is not Qt.MouseButton.LeftButton:
+            return
+        self._drag_start_global = None
+        if self._dragging:
+            self._dragging = False
+            self._pressed_row = None
+            self._pressed_empty = False
+            self.set_custom_position(self.pos())
+            self.moved.emit(self.pos())
             return
         pressed_empty, self._pressed_empty = self._pressed_empty, False
         pressed_row, self._pressed_row = self._pressed_row, None

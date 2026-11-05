@@ -178,6 +178,7 @@ class WidgetShell(QObject):
 
         overlay.hover_entered.connect(self._on_overlay_entered)
         overlay.hover_left.connect(self._on_overlay_left)
+        overlay.pressed.connect(self._on_overlay_pressed)
 
     @property
     def panel(self) -> PanelWindow | None:
@@ -218,6 +219,10 @@ class WidgetShell(QObject):
     def _on_overlay_left(self) -> None:
         self._clear_hover_guard()
         self.expand_timer.stop()
+
+    def _on_overlay_pressed(self) -> None:
+        self.expand_timer.stop()
+        self._ignore_hover_until_leave = True
 
     def _clear_hover_guard(self) -> None:
         self._ignore_hover_until_leave = False

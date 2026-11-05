@@ -146,6 +146,91 @@ def test_enter_and_leave_are_reported(qtbot, widget):
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
 
 
+def drag(widget: OverlayWidget, start: QPointF, *moves: QPointF) -> None:
+    send_mouse(widget, QEvent.Type.MouseButtonPress, start)
+    for position in moves:
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            position,
+            QPointF(position.x() + 1000, position.y() + 2000),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(widget, event)
+    send_mouse(widget, QEvent.Type.MouseButtonRelease, moves[-1] if moves else start)
+
+
+def test_mouse_tracking_stays_off_so_idle_moves_cost_nothing(widget):
+    assert not widget.hasMouseTracking()
+
+
+def test_press_is_reported_so_hover_can_wait(qtbot, widget):
+    with qtbot.waitSignal(widget.pressed):
+        send_mouse(widget, QEvent.Type.MouseButtonPress, QPointF(30, PADDING + 2))
+
+
+def test_dragging_moves_widget_and_reports_final_position(qtbot, widget):
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    widget.set_custom_position(QPoint(area.left() + 100, area.top() + 100))
+    start_position = widget.pos()
+
+    with qtbot.waitSignal(widget.moved) as signal:
+        drag(widget, QPointF(30, 10), QPointF(40, 10), QPointF(60, 40))
+
+    expected = start_position + QPoint(30, 30)
+    assert widget.pos() == expected
+    assert signal.args == [expected]
+    assert widget.has_custom_position()
+
+
+def test_small_movement_is_a_click_not_a_drag(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 0)
+    start_position = widget.pos()
+
+    with qtbot.waitSignal(widget.row_clicked), qtbot.assertNotEmitted(widget.moved):
+        drag(widget, QPointF(30, PADDING + 5), QPointF(32, PADDING + 6))
+
+    assert widget.pos() == start_position
+
+
+def test_drag_does_not_click_row(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 0)
+
+    with qtbot.assertNotEmitted(widget.row_clicked):
+        drag(widget, QPointF(30, PADDING + 5), QPointF(60, PADDING + 5))
+
+
+def test_drag_on_empty_state_does_not_open_new_project(qtbot, widget):
+    with qtbot.assertNotEmitted(widget.new_project_requested):
+        drag(widget, QPointF(30, PADDING + 5), QPointF(60, PADDING + 5))
+
+
+def test_drop_past_screen_edge_stays_inside(widget):
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    corner = QPoint(area.right() - 20, area.top() + 5)
+    widget.set_custom_position(corner)
+
+    assert widget.frameGeometry().right() <= area.right()
+
+
+def test_position_on_missing_monitor_falls_back_to_corner_and_returns_later(widget, monkeypatch):
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    saved = QPoint(area.left() + 30, area.top() + 30)
+    widget.set_custom_position(saved)
+    assert widget.pos() == saved
+
+    primary = QGuiApplication.primaryScreen()
+    monkeypatch.setattr(QGuiApplication, "screenAt", staticmethod(lambda _point: None))
+    QGuiApplication.instance().screenRemoved.emit(primary)
+    assert widget.frameGeometry().right() == area.right() - SCREEN_MARGIN
+    assert widget.has_custom_position()
+
+    monkeypatch.undo()
+    QGuiApplication.instance().screenAdded.emit(primary)
+    assert widget.pos() == saved
+
+
 def rows_with_ids(*ids: str) -> list[OverlayRow]:
     return [OverlayRow("가", "#4F7CFF", "", "D-1", Urgency.URGENT, item) for item in ids]
 

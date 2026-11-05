@@ -10,7 +10,17 @@ from pathlib import Path
 from types import TracebackType
 
 from PySide6.QtCore import QDir, QLockFile, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QCursor,
+    QFont,
+    QGuiApplication,
+    QIcon,
+    QPainter,
+    QPalette,
+    QPixmap,
+)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
@@ -130,6 +140,16 @@ def tray_tooltip(data: AppData, now: datetime) -> str:
     return f"{theme.APP_NAME}\n{top.name} {label}"
 
 
+def position_from_settings(position: dict | None) -> QPoint | None:
+    """직접 고친 파일의 잘못된 값은 기본 위치로 처리한다."""
+    if position is None:
+        return None
+    x, y = position.get("x"), position.get("y")
+    if type(x) is not int or type(y) is not int:
+        return None
+    return QPoint(x, y)
+
+
 def create_tray_icon() -> QIcon:
     pixmap = QPixmap(TRAY_ICON_SIZE, TRAY_ICON_SIZE)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -160,6 +180,8 @@ class AppController(QObject):
         self.overlay.row_clicked.connect(self.open_detail)
         self.overlay.new_project_requested.connect(self.open_new_project)
         self.overlay.background_context_requested.connect(self._show_background_menu)
+        self.overlay.moved.connect(self._on_overlay_moved)
+        self.overlay.set_custom_position(position_from_settings(data.settings.position))
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
         self._shown_view: ProjectRowsOrDetail = None
@@ -198,6 +220,8 @@ class AppController(QObject):
             theme.TEXT_AUTOSTART, self, checkable=True, checked=winapi.is_autostart_enabled()
         )
         self.autostart_action.triggered.connect(self.set_autostart)
+        self.reset_position_action = QAction(theme.TEXT_RESET_POSITION, self)
+        self.reset_position_action.triggered.connect(self.reset_position)
         self.quit_action = QAction(theme.TEXT_QUIT, self)
         self.quit_action.triggered.connect(QApplication.quit)
 
@@ -209,6 +233,7 @@ class AppController(QObject):
         self.menu.addAction(self.always_on_top_action)
         self.menu.addAction(self.dday_minutes_action)
         self.menu.addAction(self.autostart_action)
+        self.menu.addAction(self.reset_position_action)
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
 
@@ -553,6 +578,23 @@ class AppController(QObject):
         self._shown_view = None
         self._update_missing_resources(find_project(self._data, self.shell.detail_id or ""))
         self.refresh()
+        self._save()
+
+    def _on_overlay_moved(self, position: QPoint) -> None:
+        screen = QGuiApplication.screenAt(position)
+        update_settings(
+            self._data,
+            position={
+                "screen": screen.name() if screen else "",
+                "x": position.x(),
+                "y": position.y(),
+            },
+        )
+        self._save()
+
+    def reset_position(self) -> None:
+        self.overlay.set_custom_position(None)
+        update_settings(self._data, position=None)
         self._save()
 
     def set_always_on_top(self, enabled: bool) -> None:
