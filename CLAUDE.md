@@ -85,6 +85,7 @@ D-day-alarm/
 - **완전히 투명한(alpha=0) 픽셀은 마우스 이벤트를 통과시킨다.** hover를 받으려면 배경 알파를 최소 1 이상으로 둔다.
 - 트레이 앱이므로 `app.setQuitOnLastWindowClosed(False)`.
 - 단일 인스턴스: `QLocalServer`/`QLocalSocket`. 두 번째 실행은 기존 인스턴스를 앞으로 불러오고 종료한다.
+  Windows에서는 같은 이름으로 `listen`해도 성공하므로, 연결 확인과 `listen` 사이를 `QLockFile`로 잠근다.
 - 위치: `QScreen.availableGeometry()`의 우측 상단에서 여백 16px. 모니터 구성이 바뀌면(`screenRemoved` 등) 화면 안으로 다시 배치한다.
 - hover 펼침은 300ms 지연, 마우스가 떠나면 500ms 후 접는다. (스치기만 해도 펼쳐지면 거슬림)
 - 갱신: `QTimer`로 60초마다 다시 그린다(자정을 넘기거나 절전에서 깨어난 경우도 이것으로 처리).
@@ -110,5 +111,5 @@ D-day-alarm/
 
 ## 현재 상태
 
-- 단계: **v0.1 (MVP) 진행 중** — 스캐폴딩, 데이터 모델과 저장소, D-day 로직 완료. `python -m dday_alarm`은 아직 로그만 출력함.
-- 다음 할 일: `docs/ROADMAP.md`의 v0.1 4번(앱 골격).
+- 단계: **v0.1 (MVP) 진행 중** — 스캐폴딩, 데이터 모델과 저장소, D-day 로직, 앱 골격 완료. `python -m dday_alarm`을 실행하면 트레이 아이콘만 뜬다. 트레이의 `새 프로젝트`, `위젯 숨기기`는 아직 비활성이다.
+- 다음 할 일: `docs/ROADMAP.md`의 v0.1 5번(접힌 위젯). 두 번째 실행 시 트레이 알림 대신 위젯을 앞으로 불러오도록 바꾼다.

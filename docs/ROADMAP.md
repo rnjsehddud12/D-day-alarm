@@ -14,7 +14,7 @@
 - [x] **3. D-day 로직** (`logic.py`)
   - D-day 문자열, 현재 마일스톤, 정렬, 임박도 단계(색상 키) — SPEC §4
   - 완료 기준: 경계값 테스트(D-0, 자정 직전/직후, 지남, 마일스톤 없음, pinned) 통과
-- [ ] **4. 앱 골격** (`app.py`)
+- [x] **4. 앱 골격** (`app.py`)
   - QApplication, 트레이 아이콘(새 프로젝트 / 숨기기 / 종료), 단일 인스턴스, `setQuitOnLastWindowClosed(False)`, 60초 갱신 타이머
   - 완료 기준: 트레이 메뉴로 종료할 수 있고, 두 번째 실행은 즉시 종료된다
 - [ ] **5. 접힌 위젯** (`ui/overlay.py`, `ui/theme.py`)
