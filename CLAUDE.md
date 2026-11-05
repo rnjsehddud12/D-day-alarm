@@ -110,5 +110,5 @@ D-day-alarm/
 
 ## 현재 상태
 
-- 단계: **v0.1 (MVP) 진행 중** — 스캐폴딩 완료. `python -m dday_alarm`은 아직 로그만 출력함.
-- 다음 할 일: `docs/ROADMAP.md`의 v0.1 2번(데이터 모델 + 저장소).
+- 단계: **v0.1 (MVP) 진행 중** — 스캐폴딩, 데이터 모델과 저장소 완료. `python -m dday_alarm`은 아직 로그만 출력함.
+- 다음 할 일: `docs/ROADMAP.md`의 v0.1 3번(D-day 로직).

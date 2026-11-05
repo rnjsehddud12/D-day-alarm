@@ -8,7 +8,7 @@
 - [x] **1. 프로젝트 스캐폴딩**
   - `pyproject.toml` (src 레이아웃, 의존성: PySide6 / dev: pytest, pytest-qt, ruff), `.gitignore`, `src/dday_alarm/__main__.py`
   - 완료 기준: `pip install -e ".[dev]"` 후 `python -m dday_alarm`을 실행하면 빈 창 또는 로그가 출력되고, `pytest`와 `ruff check .`가 통과한다
-- [ ] **2. 데이터 모델 + 저장소** (`models.py`, `storage.py`)
+- [x] **2. 데이터 모델 + 저장소** (`models.py`, `storage.py`)
   - SPEC §3 스키마(v1)의 dataclass, JSON 직렬화/역직렬화, 원자적 저장, `.bak`, 손상 파일 처리, `DDAY_ALARM_DATA_DIR`
   - 완료 기준: 저장→로드 왕복, 파일 없음, 손상 파일 케이스의 테스트가 통과한다
 - [ ] **3. D-day 로직** (`logic.py`)
