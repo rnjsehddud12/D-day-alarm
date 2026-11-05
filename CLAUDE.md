@@ -52,15 +52,19 @@ D-day-alarm/
 │  ├─ logic.py           # D-day 계산, 다음 마일스톤, 정렬, 진행도             ← Qt 금지
 │  ├─ launcher.py        # 폴더/파일/URL 열기 (os.startfile, webbrowser)
 │  ├─ winapi.py          # ctypes로 쓰는 Windows API (전체화면 감지 등)
-│  ├─ notifier.py        # 알림 시점 계산 + 트레이 알림 (v0.2)
+│  ├─ notifier.py        # 알림 시점 계산                                      ← Qt 금지
 │  └─ ui/
-│     ├─ overlay.py      # 우측 상단 위젯 (접힘 / 펼침)
-│     ├─ detail_panel.py # 클릭 시 고정되는 상세 패널
-│     ├─ project_dialog.py
-│     └─ theme.py        # 색상, 폰트, D-day 색상 임계값 상수
+│     ├─ theme.py        # 색상, 폰트, 문구 상수
+│     ├─ views.py        # 화면에 그릴 값 계산                                 ← Qt 금지
+│     ├─ overlay.py      # 접힌 위젯 (떠 있는 위젯)
+│     ├─ edge_widget.py  # 접힌 위젯 (가장자리 숨김: 띠, 빼꼼 탭)
+│     ├─ shell.py        # 접힘 ↔ 목록 ↔ 상세 전환, 호버 타이머, 패널 창
+│     ├─ expanded_list.py
+│     ├─ detail_panel.py
+│     ├─ widgets.py      # 패널 공용 부품 (아이콘 버튼, 진행도 막대 등)
+│     └─ project_dialog.py
+├─ scripts/              # 예시 데이터, 자원 측정
 └─ tests/
-   ├─ test_logic.py
-   └─ test_storage.py
 ```
 
 ## 아키텍처 규칙 (반드시 지킬 것)
@@ -89,6 +93,8 @@ D-day-alarm/
   Windows에서는 같은 이름으로 `listen`해도 성공하므로, 연결 확인과 `listen` 사이를 `QLockFile`로 잠근다.
 - 위치: `QScreen.availableGeometry()`의 우측 상단에서 여백 16px. 모니터 구성이 바뀌면(`screenRemoved` 등) 화면 안으로 다시 배치한다.
 - hover 펼침은 300ms 지연, 마우스가 떠나면 500ms 후 접는다. (스치기만 해도 펼쳐지면 거슬림)
+- 패널 창은 열 때 만들고 닫으면 없앤다. 창이 뜬 직후에는 Enter가 오지 않을 수 있으니 이벤트만 믿지 말고 커서 위치를 확인한다.
+- 바깥 클릭은 `QApplication.activeWindow()`가 비었는지로 판단한다. 수정 창을 닫는 순간에도 활성 창이 잠깐 비므로 바로 판단하지 않는다.
 - 갱신: `QTimer`로 60초마다 다시 그린다(자정을 넘기거나 절전에서 깨어난 경우도 이것으로 처리).
 - 전체화면 감지: `shell32.SHQueryUserNotificationState` 결과가 `QUNS_BUSY(2)`, `QUNS_RUNNING_D3D_FULL_SCREEN(3)`, `QUNS_PRESENTATION_MODE(4)`이면 위젯을 숨긴다(2초 간격 폴링).
 - 열기: 폴더/파일은 `os.startfile`, URL은 `webbrowser.open`. 경로가 없으면 예외로 죽지 말고 항목에 "경로 없음" 표시.
@@ -112,5 +118,5 @@ D-day-alarm/
 
 ## 현재 상태
 
-- 단계: **v0.1 (MVP) 진행 중** — 1~7번 완료. 5b번(자동 실행, 재부팅 확인)과 8번(리소스 열기, 실제로 열리는지 확인)은 구현 완료 후 사용자 확인 대기.
-- 다음 할 일: 위 두 항목 확인 후 `docs/ROADMAP.md`의 v0.1 9번(SPEC §9 수동 확인, 일주일 사용과 피드백 기록). README는 갱신했다. 예시 데이터는 `scripts\make_sample_data.py`로 만든다.
+- 단계: **v0.2 구현 완료, 사용자 확인 대기.** v0.1의 5b번(자동 실행 재부팅 확인), 8번(리소스가 실제로 열리는지), 9번(SPEC §9 수동 확인, 일주일 사용)이 남아 있다.
+- 다음 할 일: 사용자 확인과 피드백을 받아 `docs/ROADMAP.md` 체크와 피드백을 기록한 뒤 v0.3. 예시 데이터는 `scripts\make_sample_data.py`로 만든다.
