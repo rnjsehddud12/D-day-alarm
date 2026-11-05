@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 가상환경
+.venv/
+
+# 도구 캐시
+.pytest_cache/
+.ruff_cache/
+
+# 빌드 결과물
+build/
+dist/
+
+# 개발용 데이터 (DDAY_ALARM_DATA_DIR)
+.devdata/
+
+# Claude Code 로컬 설정
+.claude/settings.local.json

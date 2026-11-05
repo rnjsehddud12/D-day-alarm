@@ -5,7 +5,7 @@
 
 ## v0.1 — MVP: "보이고, 추가되고, 열린다"
 
-- [ ] **1. 프로젝트 스캐폴딩**
+- [x] **1. 프로젝트 스캐폴딩**
   - `pyproject.toml` (src 레이아웃, 의존성: PySide6 / dev: pytest, pytest-qt, ruff), `.gitignore`, `src/dday_alarm/__main__.py`
   - 완료 기준: `pip install -e ".[dev]"` 후 `python -m dday_alarm`을 실행하면 빈 창 또는 로그가 출력되고, `pytest`와 `ruff check .`가 통과한다
 - [ ] **2. 데이터 모델 + 저장소** (`models.py`, `storage.py`)
