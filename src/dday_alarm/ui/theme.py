@@ -59,6 +59,7 @@ PROJECT_COLORS: list[tuple[str, str]] = [
     ("#8A97A6", "회색"),
 ]
 
+TEXT_NOTIFY_TITLE = "마감이 다가옵니다"
 TEXT_ACTIVE_COUNT = "진행 중 {count}개"
 TEXT_SELECTED_COUNT = "{count}개 선택"
 TEXT_SELECT_PROJECT = "{name} 선택"

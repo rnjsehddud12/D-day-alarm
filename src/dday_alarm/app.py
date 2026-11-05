@@ -58,6 +58,7 @@ from dday_alarm.models import (
     ResourceType,
     now_local,
 )
+from dday_alarm.notifier import notification_body, take_due_notifications
 from dday_alarm.ui import theme
 from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.expanded_list import ExpandedList
@@ -249,6 +250,8 @@ class AppController(QObject):
         self.tray = QSystemTrayIcon(create_tray_icon(), self)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._on_tray_activated)
+        self.tray.messageClicked.connect(self._on_notification_clicked)
+        self._notified_project_id: str | None = None
         # 종료 뒤 작업 표시줄에 유령 아이콘이 남지 않게 한다.
         QApplication.instance().aboutToQuit.connect(self.tray.hide)
 
@@ -268,8 +271,9 @@ class AppController(QObject):
         self.fullscreen_timer.timeout.connect(self.check_fullscreen)
 
     def start(self) -> None:
-        self.refresh()
+        # 알림은 트레이 아이콘이 보여야 뜨므로 먼저 띄운다.
         self.tray.show()
+        self.refresh()
         self.show_widget()
         self.refresh_timer.start()
         if self._data.settings.hide_on_fullscreen:
@@ -283,6 +287,21 @@ class AppController(QObject):
         if tooltip != self.tray.toolTip():
             self.tray.setToolTip(tooltip)
         self._refresh_panel(now)
+        self._send_due_notifications(now)
+
+    def _send_due_notifications(self, now: datetime) -> None:
+        notifications, changed = take_due_notifications(self._data, now)
+        if notifications:
+            self._notified_project_id = notifications[0].project_id
+            self.tray.showMessage(theme.TEXT_NOTIFY_TITLE, notification_body(notifications, now))
+        if changed:
+            # 저장에 실패해도 이번 실행에서는 다시 보내지 않는다.
+            self._save()
+
+    def _on_notification_clicked(self) -> None:
+        if self._notified_project_id is not None:
+            self.show_widget()
+            self.open_detail(self._notified_project_id)
 
     def _refresh_panel(self, now: datetime) -> None:
         """패널이 열려 있고 내용이 바뀌었을 때만 다시 만든다."""

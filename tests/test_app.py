@@ -37,12 +37,15 @@ from dday_alarm.models import (
     Resource,
     ResourceType,
     Settings,
+    now_local,
 )
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import overlay_rows
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 11, 4, 14, 20, tzinfo=KST)
+# 알림이 저장을 일으키면 "아무것도 저장되지 않음"을 확인하는 테스트를 방해한다.
+QUIET = Settings(default_notify_offsets_hours=[])
 PROCESS_TIMEOUT_S = 30
 PROCESS_TIMEOUT_MS = PROCESS_TIMEOUT_S * 1000
 
@@ -116,7 +119,7 @@ def test_instance_name_is_free_again_after_first_is_gone(isolated_instance_name)
 @pytest.fixture
 def controller(qapp):
     app_controller = AppController(
-        AppData(projects=[project_due_in("캡스톤", 2)]),
+        AppData(settings=QUIET, projects=[project_due_in("캡스톤", 2)]),
     )
     yield app_controller
     app_controller.refresh_timer.stop()
@@ -476,7 +479,9 @@ def click_message_box_button(qapp, text: str) -> None:
 @pytest.fixture
 def two_project_controller(qapp, monkeypatch):
     monkeypatch.setattr(app_module, "now_local", lambda: NOW)
-    data = AppData(projects=[project_due_in("캡스톤", 2), project_due_in("전기기사", 6)])
+    data = AppData(
+        settings=QUIET, projects=[project_due_in("캡스톤", 2), project_due_in("전기기사", 6)]
+    )
     app_controller = AppController(data)
     app_controller.refresh()
     yield app_controller
@@ -793,6 +798,121 @@ def test_fullscreen_closes_open_panel(controller, fullscreen):
 
     assert controller.shell.panel is None
     assert not controller.overlay.isVisible()
+
+
+@pytest.fixture
+def toasts(monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        QSystemTrayIcon, "showMessage", lambda _tray, title, body: shown.append((title, body))
+    )
+    return shown
+
+
+def soon_project(hours: float, name: str = "캡스톤") -> Project:
+    due = now_local() + timedelta(hours=hours)
+    return Project(name=name, color="#4F7CFF", milestones=[Milestone(title="시연", due=due)])
+
+
+def test_due_soon_sends_tray_notification_once_and_saves_record(qapp, toasts):
+    project = soon_project(2.5)
+    controller = AppController(AppData(projects=[project]))
+
+    controller.start()
+    controller.refresh()
+
+    [(title, body)] = toasts
+    assert title == theme.TEXT_NOTIFY_TITLE
+    assert "캡스톤 · 시연" in body
+    assert "남음" in body
+    saved = storage.load().data.projects[0].milestones[0]
+    assert saved.notified_hours == [72, 24, 3]
+    controller.refresh_timer.stop()
+    controller.fullscreen_timer.stop()
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_notification_is_not_repeated_after_restart(qapp, toasts):
+    project = soon_project(2.5)
+    first = AppController(AppData(projects=[project]))
+    first.refresh()
+    assert len(toasts) == 1
+    first.overlay.deleteLater()
+
+    second = AppController(storage.load().data)
+    second.refresh()
+
+    assert len(toasts) == 1
+    second.overlay.deleteLater()
+
+
+def test_moving_due_date_allows_notification_again(qapp, toasts):
+    project = soon_project(2.5)
+    controller = AppController(AppData(projects=[project]))
+    controller.refresh()
+    milestone = project.milestones[0]
+
+    def act() -> None:
+        row = controller._project_dialog.milestone_rows[0]
+        row.date_edit.setDate(row.date_edit.date().addDays(1))
+        controller._project_dialog.save_button.click()
+
+    QTimer.singleShot(0, act)
+    controller.open_edit_project(project.id)
+
+    assert len(toasts) == 2
+    assert milestone.notified_hours
+    controller.overlay.deleteLater()
+
+
+def test_nothing_due_sends_nothing_and_saves_nothing(qapp, toasts):
+    controller = AppController(AppData(projects=[soon_project(24 * 30)]))
+
+    controller.refresh()
+
+    assert toasts == []
+    assert not storage.data_path().exists()
+    controller.overlay.deleteLater()
+
+
+def test_clicking_notification_opens_that_project(qapp, toasts):
+    project = soon_project(2.5, "알림 프로젝트")
+    controller = AppController(AppData(projects=[soon_project(24 * 30, "다른 것"), project]))
+    controller.start()
+    controller.hide_widget()
+
+    controller.tray.messageClicked.emit()
+
+    assert controller.overlay.isVisible() or controller.shell.panel is not None
+    assert controller.shell.detail_id == project.id
+    controller.shell.collapse()
+    controller.refresh_timer.stop()
+    controller.fullscreen_timer.stop()
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_clicking_message_with_no_notification_does_nothing(qapp, controller):
+    controller.tray.messageClicked.emit()
+
+    assert controller.shell.panel is None
+
+
+def test_failed_save_of_record_does_not_resend_while_running(qapp, toasts, monkeypatch):
+    controller = AppController(AppData(projects=[soon_project(2.5)]))
+
+    def fail_save(_data):
+        raise PermissionError("저장 거부")
+
+    monkeypatch.setattr(storage, "save", fail_save)
+
+    controller.refresh()
+    controller.refresh()
+
+    notifications = [item for item in toasts if item[0] == theme.TEXT_NOTIFY_TITLE]
+    assert len(notifications) == 1
+    controller.overlay.deleteLater()
 
 
 def test_setting_actions_start_from_saved_values(qapp):

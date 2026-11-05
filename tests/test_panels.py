@@ -49,7 +49,12 @@ def make_controller(qapp, cursor):
     created = []
 
     def make(*projects: Project, **settings) -> AppController:
-        fast = {"hover_expand_ms": 1, "collapse_delay_ms": 1, **settings}
+        fast = {
+            "hover_expand_ms": 1,
+            "collapse_delay_ms": 1,
+            "default_notify_offsets_hours": [],
+            **settings,
+        }
         controller = AppController(AppData(settings=Settings(**fast), projects=list(projects)))
         controller.start()
         created.append(controller)
