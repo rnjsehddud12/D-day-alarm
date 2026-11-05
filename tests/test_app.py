@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QLockFile, QTimer
+from PySide6.QtCore import QLockFile, Qt, QTimer
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QMessageBox
 
@@ -13,8 +13,8 @@ from dday_alarm import app as app_module
 from dday_alarm import storage
 from dday_alarm.app import (
     REFRESH_INTERVAL_MS,
+    AppController,
     SingleInstance,
-    TrayController,
     instance_lock_path,
     instance_server_name,
     load_data_or_notify,
@@ -97,12 +97,14 @@ def test_instance_name_is_free_again_after_first_is_gone(isolated_instance_name)
 
 @pytest.fixture
 def controller(qapp):
-    tray_controller = TrayController(
+    app_controller = AppController(
         AppData(projects=[project_due_in("캡스톤", 2)]),
     )
-    yield tray_controller
-    tray_controller.refresh_timer.stop()
-    tray_controller.tray.hide()
+    yield app_controller
+    app_controller.refresh_timer.stop()
+    app_controller.tray.hide()
+    app_controller.overlay.close()
+    app_controller.overlay.deleteLater()
 
 
 def test_menu_has_new_project_hide_and_quit(controller):
@@ -110,6 +112,54 @@ def test_menu_has_new_project_hide_and_quit(controller):
 
     assert texts == [theme.TEXT_NEW_PROJECT, theme.TEXT_HIDE_WIDGET, theme.TEXT_QUIT]
     assert controller.tray.contextMenu() is controller.menu
+    assert controller.toggle_widget_action.isEnabled()
+
+
+def test_start_shows_widget_with_data(controller):
+    controller.start()
+
+    assert controller.overlay.isVisible()
+    assert [row.name for row in controller.overlay._rows] == ["캡스톤"]
+
+
+def test_toggle_hides_and_shows_widget_and_updates_menu_text(controller):
+    controller.start()
+
+    controller.toggle_widget_action.trigger()
+    assert not controller.overlay.isVisible()
+    assert controller.toggle_widget_action.text() == theme.TEXT_SHOW_WIDGET
+
+    controller.toggle_widget_action.trigger()
+    assert controller.overlay.isVisible()
+    assert controller.toggle_widget_action.text() == theme.TEXT_HIDE_WIDGET
+
+
+def test_second_launch_brings_hidden_widget_back(controller):
+    controller.start()
+    controller.hide_widget()
+
+    controller.on_second_launch()
+
+    assert controller.overlay.isVisible()
+    assert controller.toggle_widget_action.text() == theme.TEXT_HIDE_WIDGET
+
+
+def test_refresh_timer_is_coarse_so_os_can_batch_wakeups(controller):
+    assert controller.refresh_timer.timerType() is Qt.TimerType.VeryCoarseTimer
+
+
+def test_refresh_touches_tray_only_when_tooltip_changes(controller, monkeypatch):
+    monkeypatch.setattr(app_module, "now_local", lambda: NOW)
+    controller.refresh()
+    calls = []
+    monkeypatch.setattr(controller.tray, "setToolTip", calls.append)
+
+    controller.refresh()
+    assert calls == []
+
+    monkeypatch.setattr(app_module, "now_local", lambda: NOW + timedelta(days=1))
+    controller.refresh()
+    assert len(calls) == 1
 
 
 def test_quit_action_ends_event_loop(qapp, controller):

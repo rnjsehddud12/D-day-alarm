@@ -6,7 +6,7 @@
 ## v0.1 — MVP: "보이고, 추가되고, 열린다"
 
 - [x] **1. 프로젝트 스캐폴딩**
-  - `pyproject.toml` (src 레이아웃, 의존성: PySide6 / dev: pytest, pytest-qt, ruff), `.gitignore`, `src/dday_alarm/__main__.py`
+  - `pyproject.toml` (src 레이아웃, 의존성: PySide6-Essentials / dev: pytest, pytest-qt, ruff), `.gitignore`, `src/dday_alarm/__main__.py`
   - 완료 기준: `pip install -e ".[dev]"` 후 `python -m dday_alarm`을 실행하면 빈 창 또는 로그가 출력되고, `pytest`와 `ruff check .`가 통과한다
 - [x] **2. 데이터 모델 + 저장소** (`models.py`, `storage.py`)
   - SPEC §3 스키마(v1)의 dataclass, JSON 직렬화/역직렬화, 원자적 저장, `.bak`, 손상 파일 처리, `DDAY_ALARM_DATA_DIR`
@@ -17,7 +17,7 @@
 - [x] **4. 앱 골격** (`app.py`)
   - QApplication, 트레이 아이콘(새 프로젝트 / 숨기기 / 종료), 단일 인스턴스, `setQuitOnLastWindowClosed(False)`, 60초 갱신 타이머
   - 완료 기준: 트레이 메뉴로 종료할 수 있고, 두 번째 실행은 즉시 종료된다
-- [ ] **5. 접힌 위젯** (`ui/overlay.py`, `ui/theme.py`)
+- [x] **5. 접힌 위젯** (`ui/overlay.py`, `ui/theme.py`)
   - 우측 상단 고정, 프레임 없음, 반투명, 항상 위, 작업표시줄에서 숨김. 상위 3개 프로젝트와 D-day를 임박도 색으로 표시
   - 완료 기준: SPEC §9 체크리스트의 첫 줄 통과
 - [ ] **6. 프로젝트 추가/수정 다이얼로그** (`ui/project_dialog.py`)
@@ -30,6 +30,7 @@
   - 완료 기준: 세 종류 모두 열리고, 같은 종류가 여러 개면 고른 것만 열리며, 잘못된 경로에서도 앱이 죽지 않는다
 - [ ] **9. v0.1 마무리**
   - SPEC §9 체크리스트(v0.1 해당 항목) 수동 확인, README 실행 방법 갱신
+  - `scripts\measure_resources.ps1`로 SPEC §10 자원 목표 확인
   - 일주일 직접 사용 → 불편했던 점을 이 문서 하단 "피드백"에 기록
 
 ## v0.2 — 단계와 펼침

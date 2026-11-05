@@ -1,0 +1,230 @@
+"""화면 우측 상단의 접힌 위젯.
+
+항상 떠 있는 창이라 자원을 아끼는 쪽으로 만든다.
+자식 위젯 없이 창 하나에 직접 그리고, 내용이 바뀔 때만 다시 그린다.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QGuiApplication,
+    QPainter,
+    QPaintEvent,
+    QScreen,
+)
+from PySide6.QtWidgets import QWidget
+
+from dday_alarm.logic import Urgency, dday_info, sorted_active_projects
+from dday_alarm.models import AppData
+from dday_alarm.ui import theme
+
+SCREEN_MARGIN = 16
+WIDTH = 300
+PADDING = 6
+ROW_HEIGHT = 30
+ROW_PADDING = 8
+MORE_HEIGHT = 20
+CORNER_RADIUS = 14
+DOT_SIZE = 8
+GAP = 8
+BADGE_PADDING = 6
+BADGE_HEIGHT = 20
+BADGE_RADIUS = 5
+MIN_TITLE_WIDTH = 24
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayRow:
+    name: str
+    color: str
+    title: str
+    label: str
+    urgency: Urgency
+
+
+def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
+    """표시할 행과 표시하지 못한 프로젝트 수."""
+    projects = sorted_active_projects(data.projects)
+    visible = projects[: max(1, data.settings.max_visible)]
+    rows = []
+    for project in visible:
+        info = dday_info(project, now)
+        label = info.label
+        if info.urgency is Urgency.OVERDUE:
+            label = f"{label} {theme.TEXT_OVERDUE_SUFFIX}"
+        title = info.milestone.title if info.milestone else ""
+        rows.append(OverlayRow(project.name, project.color, title, label, info.urgency))
+    return rows, len(projects) - len(visible)
+
+
+class OverlayWidget(QWidget):
+    def __init__(self, opacity: float = 0.92) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # 위젯이 뜨거나 갱신될 때 사용자가 쓰던 창의 포커스를 뺏지 않는다.
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+        self._rows: list[OverlayRow] = []
+        self._more_count = 0
+        # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
+        self._background = QColor(*theme.OVERLAY_BACKGROUND_RGB, max(1, round(opacity * 255)))
+        self._border = QColor(*theme.OVERLAY_BORDER_RGBA)
+
+        self._name_font = self._make_font(theme.FONT_FAMILY, 13, bold=True)
+        self._title_font = self._make_font(theme.FONT_FAMILY, 12)
+        self._dday_font = self._make_font(theme.FONT_FAMILY_DDAY, 12, bold=True)
+        self._more_font = self._make_font(theme.FONT_FAMILY, 11)
+
+        self._apply_size()
+        self._watch_screens()
+
+    @staticmethod
+    def _make_font(family: str, pixel_size: int, bold: bool = False) -> QFont:
+        font = QFont(family)
+        font.setPixelSize(pixel_size)
+        font.setBold(bold)
+        return font
+
+    def set_content(self, rows: list[OverlayRow], more_count: int) -> None:
+        """내용이 같으면 아무것도 하지 않는다. 60초 갱신 대부분이 여기서 끝난다."""
+        if rows == self._rows and more_count == self._more_count:
+            return
+        self._rows = rows
+        self._more_count = more_count
+        self._apply_size()
+        self.update()
+
+    def _apply_size(self) -> None:
+        height = 2 * PADDING + ROW_HEIGHT * max(1, len(self._rows))
+        if self._more_count:
+            height += MORE_HEIGHT
+        self.setFixedSize(WIDTH, height)
+        self.move_to_corner()
+
+    def move_to_corner(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        self.move(area.right() + 1 - self.width() - SCREEN_MARGIN, area.top() + SCREEN_MARGIN)
+
+    def _watch_screens(self) -> None:
+        # 항상 켜져 있으므로 모니터를 뽑거나 작업 표시줄을 옮겨도 화면 안에 있어야 한다.
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._on_screens_changed)
+        app.screenRemoved.connect(self._on_screens_changed)
+        app.primaryScreenChanged.connect(self._on_primary_screen_changed)
+        self._on_primary_screen_changed(QGuiApplication.primaryScreen())
+
+    def _on_screens_changed(self, _screen: QScreen) -> None:
+        self.move_to_corner()
+
+    def _on_primary_screen_changed(self, screen: QScreen | None) -> None:
+        if screen is not None:
+            screen.availableGeometryChanged.connect(
+                self.move_to_corner, Qt.ConnectionType.UniqueConnection
+            )
+        self.move_to_corner()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(self._border)
+        painter.setBrush(self._background)
+        card = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.drawRoundedRect(card, CORNER_RADIUS, CORNER_RADIUS)
+
+        if not self._rows:
+            self._paint_empty(painter)
+            return
+        y = PADDING
+        for row in self._rows:
+            self._paint_row(painter, row, y)
+            y += ROW_HEIGHT
+        if self._more_count:
+            self._paint_more(painter, y)
+
+    def _paint_empty(self, painter: QPainter) -> None:
+        left = PADDING + ROW_PADDING
+        painter.setFont(self._name_font)
+        painter.setPen(QColor(theme.OVERLAY_EMPTY_COLOR))
+        area = QRectF(left, PADDING, self.width() - 2 * left, ROW_HEIGHT)
+        painter.drawText(
+            area,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            theme.TEXT_NOTHING_TO_DO,
+        )
+
+    def _paint_row(self, painter: QPainter, row: OverlayRow, y: int) -> None:
+        left = PADDING + ROW_PADDING
+        right = self.width() - PADDING - ROW_PADDING
+        center_y = y + ROW_HEIGHT / 2
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(row.color))
+        painter.drawEllipse(QRectF(left, center_y - DOT_SIZE / 2, DOT_SIZE, DOT_SIZE))
+
+        text_left = left + DOT_SIZE + GAP
+        badge_left = self._paint_dday(painter, row, right, center_y)
+        available = badge_left - GAP - text_left
+        self._paint_texts(painter, row, text_left, y, available)
+
+    def _paint_dday(self, painter: QPainter, row: OverlayRow, right: int, center_y: float) -> float:
+        """D-day를 오른쪽 끝에 그리고 그 왼쪽 경계를 돌려준다."""
+        text_color, badge_color = theme.URGENCY_COLORS[row.urgency]
+        text_width = QFontMetrics(self._dday_font).horizontalAdvance(row.label)
+        width = text_width + 2 * BADGE_PADDING
+        area = QRectF(right - width, center_y - BADGE_HEIGHT / 2, width, BADGE_HEIGHT)
+        if badge_color is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(badge_color))
+            painter.drawRoundedRect(area, BADGE_RADIUS, BADGE_RADIUS)
+        painter.setFont(self._dday_font)
+        painter.setPen(QColor(text_color))
+        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, row.label)
+        return area.left()
+
+    def _paint_texts(
+        self, painter: QPainter, row: OverlayRow, left: float, y: int, available: float
+    ) -> None:
+        # 이름을 먼저 배치하고 마일스톤 제목은 남는 폭에만 그린다.
+        align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        metrics = QFontMetrics(self._name_font)
+        name = metrics.elidedText(row.name, Qt.TextElideMode.ElideRight, int(available))
+        name_width = metrics.horizontalAdvance(name)
+        painter.setFont(self._name_font)
+        painter.setPen(QColor(theme.OVERLAY_TEXT_COLOR))
+        painter.drawText(QRectF(left, y, available, ROW_HEIGHT), align, name)
+
+        title_width = available - name_width - GAP
+        if row.title and title_width >= MIN_TITLE_WIDTH:
+            title_metrics = QFontMetrics(self._title_font)
+            title = title_metrics.elidedText(
+                row.title, Qt.TextElideMode.ElideRight, int(title_width)
+            )
+            painter.setFont(self._title_font)
+            painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+            title_left = left + name_width + GAP
+            painter.drawText(QRectF(title_left, y, title_width, ROW_HEIGHT), align, title)
+
+    def _paint_more(self, painter: QPainter, y: int) -> None:
+        left = PADDING + ROW_PADDING + DOT_SIZE + GAP
+        painter.setFont(self._more_font)
+        painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+        area = QRectF(left, y, self.width() - left - PADDING, MORE_HEIGHT)
+        painter.drawText(
+            area,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            theme.TEXT_MORE_PROJECTS.format(count=self._more_count),
+        )

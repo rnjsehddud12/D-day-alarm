@@ -8,7 +8,7 @@ description = "Windows 화면에 항상 떠 있는, 마감일이 달린 프로�
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
-dependencies = ["PySide6"]
+dependencies = ["PySide6-Essentials"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-qt", "ruff"]

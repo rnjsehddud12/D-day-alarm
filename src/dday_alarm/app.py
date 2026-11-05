@@ -1,4 +1,4 @@
-"""앱 골격: QApplication, 단일 인스턴스, 트레이 아이콘, 갱신 타이머."""
+"""앱 골격: QApplication, 단일 인스턴스, 위젯과 트레이 아이콘, 갱신 타이머."""
 
 import hashlib
 import logging
@@ -16,6 +16,7 @@ from dday_alarm import __version__, storage
 from dday_alarm.logic import dday_info, sorted_active_projects
 from dday_alarm.models import AppData, now_local
 from dday_alarm.ui import theme
+from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 
 logger = logging.getLogger("dday_alarm")
 
@@ -104,23 +105,25 @@ def create_tray_icon() -> QIcon:
     return QIcon(pixmap)
 
 
-class TrayController(QObject):
-    """트레이 아이콘과 메뉴, 주기적 갱신을 맡는다."""
+class AppController(QObject):
+    """위젯과 트레이 아이콘, 주기적 갱신을 묶는다."""
 
     def __init__(self, data: AppData, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._data = data
+        self.overlay = OverlayWidget(data.settings.opacity)
 
-        # 연결할 화면이 생기기 전까지 비활성으로 둔다 (ROADMAP v0.1 5번, 6번).
+        # 연결할 화면이 생기기 전까지 비활성으로 둔다 (ROADMAP v0.1 6번).
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self, enabled=False)
-        self.hide_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self, enabled=False)
+        self.toggle_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self)
+        self.toggle_widget_action.triggered.connect(self.toggle_widget)
         self.quit_action = QAction(theme.TEXT_QUIT, self)
         self.quit_action.triggered.connect(QApplication.quit)
 
         # setContextMenu는 소유권을 가져가지 않으므로 참조를 유지한다.
         self.menu = QMenu()
         self.menu.addAction(self.new_project_action)
-        self.menu.addAction(self.hide_widget_action)
+        self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
 
@@ -131,18 +134,40 @@ class TrayController(QObject):
 
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(REFRESH_INTERVAL_MS)
+        # 분 단위 표시에 정밀한 타이머는 필요 없다. OS가 다른 작업과 묶어서 깨우게 둔다.
+        self.refresh_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
         self.refresh_timer.timeout.connect(self.refresh)
 
     def start(self) -> None:
         self.refresh()
         self.tray.show()
+        self.show_widget()
         self.refresh_timer.start()
 
     def refresh(self) -> None:
-        self.tray.setToolTip(tray_tooltip(self._data, now_local()))
+        now = now_local()
+        self.overlay.set_content(*overlay_rows(self._data, now))
+        tooltip = tray_tooltip(self._data, now)
+        if tooltip != self.tray.toolTip():
+            self.tray.setToolTip(tooltip)
+
+    def show_widget(self) -> None:
+        self.overlay.show()
+        self.overlay.raise_()
+        self.toggle_widget_action.setText(theme.TEXT_HIDE_WIDGET)
+
+    def hide_widget(self) -> None:
+        self.overlay.hide()
+        self.toggle_widget_action.setText(theme.TEXT_SHOW_WIDGET)
+
+    def toggle_widget(self) -> None:
+        if self.overlay.isVisible():
+            self.hide_widget()
+        else:
+            self.show_widget()
 
     def on_second_launch(self) -> None:
-        self.tray.showMessage(theme.APP_NAME, theme.TEXT_ALREADY_RUNNING)
+        self.show_widget()
 
 
 def load_data_or_notify() -> AppData | None:
@@ -184,7 +209,7 @@ def run() -> int:
         return 1
 
     logger.info("D-day Alarm %s 시작 (데이터: %s)", __version__, storage.data_dir())
-    controller = TrayController(data)
+    controller = AppController(data)
     instance.activated.connect(controller.on_second_launch)
     controller.start()
     return app.exec()

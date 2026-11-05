@@ -14,7 +14,7 @@
 
 - **OS**: Windows 10/11 전용 (macOS/Linux 지원은 목표 아님. 단, 순수 로직은 OS 독립적으로 유지)
 - **언어**: Python 3.11+
-- **GUI**: PySide6 (Qt 6)
+- **GUI**: PySide6-Essentials (Qt 6)
 - **테스트**: pytest (+ 필요 시 pytest-qt)
 - **린트/포맷**: ruff (`ruff check`, `ruff format`)
 - **패키징(v1.0)**: PyInstaller
@@ -77,6 +77,7 @@ D-day-alarm/
    `datetime.now().astimezone()`을 기준으로 한다. 날짜만 입력하면 기본 시각은 23:59.
    D-day는 **달력 날짜 차이**로 계산한다(시각 차이 아님). 세부 규칙은 `docs/SPEC.md` §4 참고.
 6. **네트워크 호출 금지 (v0.3 이전)**. 채용 사이트 스크래핑은 범위 밖이다.
+7. **자원을 아낀다.** 부팅 후 항상 켜져 있는 앱이다. 폴링, 타이머, 효과, 의존성을 추가할 때는 `docs/SPEC.md` §10의 목표와 원칙을 지키고 `scripts\measure_resources.ps1`로 확인한다.
 
 ## PySide6 / Windows 구현 메모
 
@@ -111,5 +112,5 @@ D-day-alarm/
 
 ## 현재 상태
 
-- 단계: **v0.1 (MVP) 진행 중** — 스캐폴딩, 데이터 모델과 저장소, D-day 로직, 앱 골격 완료. `python -m dday_alarm`을 실행하면 트레이 아이콘만 뜬다. 트레이의 `새 프로젝트`, `위젯 숨기기`는 아직 비활성이다.
-- 다음 할 일: `docs/ROADMAP.md`의 v0.1 5번(접힌 위젯). 두 번째 실행 시 트레이 알림 대신 위젯을 앞으로 불러오도록 바꾼다.
+- 단계: **v0.1 (MVP) 진행 중** — 1~4번 완료, 5번(접힌 위젯) 구현 완료 후 사용자 수동 확인 대기. 트레이의 `새 프로젝트`는 아직 비활성이다.
+- 다음 할 일: 5번 확인 후 `docs/ROADMAP.md`의 v0.1 6번(프로젝트 추가/수정 다이얼로그). 예시 데이터는 `scripts\make_sample_data.py`로 만든다.
