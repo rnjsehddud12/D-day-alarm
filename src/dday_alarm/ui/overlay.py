@@ -158,6 +158,8 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
 class OverlayWidget(QWidget):
     row_context_requested = Signal(str, QPoint)  # 프로젝트 id, 화면 좌표
     resource_icon_clicked = Signal(str, str, QPoint)  # 프로젝트 id, 리소스 종류, 화면 좌표
+    new_project_requested = Signal()  # 빈 상태를 클릭했을 때
+    background_context_requested = Signal(QPoint)  # 행이 아닌 곳을 우클릭했을 때, 화면 좌표
 
     def __init__(self, opacity: float = 0.92, always_on_top: bool = True) -> None:
         super().__init__(
@@ -187,6 +189,8 @@ class OverlayWidget(QWidget):
         self._dday_font = self._make_font(theme.FONT_FAMILY_DDAY, 12, bold=True)
         self._more_font = self._make_font(theme.FONT_FAMILY, 11)
 
+        self._pressed_empty = False
+        self._sync_empty_cursor()
         self._apply_size()
         self._watch_screens()
 
@@ -211,9 +215,18 @@ class OverlayWidget(QWidget):
         self._rows = rows
         self._more_count = more_count
         self._pressed_icon = None
+        self._pressed_empty = False
         self._set_hover_icon(None)
+        self._sync_empty_cursor()
         self._apply_size()
         self.update()
+
+    def _sync_empty_cursor(self) -> None:
+        # 빈 상태는 카드 전체가 "새 프로젝트" 버튼이다.
+        if self._rows:
+            self.unsetCursor()
+        else:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def _apply_size(self) -> None:
         height = 2 * PADDING + ROW_HEIGHT * max(1, len(self._rows))
@@ -261,6 +274,8 @@ class OverlayWidget(QWidget):
         project_id = self.project_id_at(event.pos().y())
         if project_id is not None:
             self.row_context_requested.emit(project_id, event.globalPos())
+        else:
+            self.background_context_requested.emit(event.globalPos())
 
     def _dday_rect(self, row: OverlayRow, y: int) -> QRectF:
         right = self.width() - PADDING - ROW_PADDING
@@ -309,11 +324,16 @@ class OverlayWidget(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() is Qt.MouseButton.LeftButton:
+            self._pressed_empty = not self._rows
             hit = self._icon_at(event.position())
             self._pressed_icon = None if hit is None else (hit[0], hit[1].resource_type)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() is not Qt.MouseButton.LeftButton:
+            return
+        pressed_empty, self._pressed_empty = self._pressed_empty, False
+        if pressed_empty and not self._rows and self.rect().contains(event.position().toPoint()):
+            self.new_project_requested.emit()
             return
         hit = self._icon_at(event.position())
         pressed, self._pressed_icon = self._pressed_icon, None
@@ -349,6 +369,13 @@ class OverlayWidget(QWidget):
             area,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             theme.TEXT_NOTHING_TO_DO,
+        )
+        painter.setFont(self._title_font)
+        painter.setPen(QColor(theme.OVERLAY_ADD_COLOR))
+        painter.drawText(
+            area,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            theme.TEXT_ADD_PROJECT_HINT,
         )
 
     def _paint_row(self, painter: QPainter, row: OverlayRow, index: int, y: int) -> None:

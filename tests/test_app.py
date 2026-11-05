@@ -234,7 +234,43 @@ def test_row_right_click_opens_real_menu_with_edit_complete_delete(qapp, control
 
     controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
 
-    assert shown == [[theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE]]
+    assert shown == [
+        [theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE, theme.TEXT_NEW_PROJECT]
+    ]
+
+
+def test_clicking_empty_widget_opens_new_project_and_adds_it(qapp):
+    controller = AppController(AppData())
+    controller.refresh()
+    fill_and_save_dialog(controller, "첫 프로젝트", QDate(2026, 12, 1))
+
+    controller.overlay.new_project_requested.emit()
+
+    assert [row.name for row in controller.overlay._rows] == ["첫 프로젝트"]
+    assert storage.load().data.projects[0].name == "첫 프로젝트"
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_right_click_on_background_offers_new_project(qapp):
+    controller = AppController(AppData())
+    shown = []
+
+    def act() -> None:
+        popup = qapp.activePopupWidget()
+        shown.append([action.text() for action in popup.actions()])
+        fill_and_save_dialog(controller, "우클릭으로 추가")
+        popup.actions()[0].trigger()
+        popup.close()
+
+    QTimer.singleShot(0, act)
+
+    controller.overlay.background_context_requested.emit(QPoint(5, 6))
+
+    assert shown == [[theme.TEXT_NEW_PROJECT]]
+    assert controller._data.projects[0].name == "우클릭으로 추가"
+    controller.tray.hide()
+    controller.overlay.deleteLater()
 
 
 @pytest.fixture

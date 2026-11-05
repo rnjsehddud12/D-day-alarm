@@ -113,4 +113,4 @@ D-day-alarm/
 ## 현재 상태
 
 - 단계: **v0.1 (MVP) 진행 중** — 1~7번 완료. 5b번(자동 실행, 재부팅 확인)과 8번(리소스 열기, 실제로 열리는지 확인)은 구현 완료 후 사용자 확인 대기.
-- 다음 할 일: 위 두 항목 확인 후 `docs/ROADMAP.md`의 v0.1 9번(마무리와 일주일 사용). 예시 데이터는 `scripts\make_sample_data.py`로 만든다.
+- 다음 할 일: 위 두 항목 확인 후 `docs/ROADMAP.md`의 v0.1 9번(SPEC §9 수동 확인, 일주일 사용과 피드백 기록). README는 갱신했다. 예시 데이터는 `scripts\make_sample_data.py`로 만든다.

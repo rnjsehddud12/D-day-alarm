@@ -139,6 +139,8 @@ class AppController(QObject):
         self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
         self.overlay.row_context_requested.connect(self._show_row_menu)
         self.overlay.resource_icon_clicked.connect(self.open_resources)
+        self.overlay.new_project_requested.connect(self.open_new_project)
+        self.overlay.background_context_requested.connect(self._show_background_menu)
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
@@ -258,6 +260,14 @@ class AppController(QObject):
         menu.addAction(theme.TEXT_COMPLETE, lambda: self.mark_project_done(project_id))
         menu.addSeparator()
         menu.addAction(theme.TEXT_DELETE, lambda: self.confirm_delete_project(project_id))
+        menu.addSeparator()
+        menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
+        menu.exec(position)
+        menu.deleteLater()
+
+    def _show_background_menu(self, position: QPoint) -> None:
+        menu = QMenu()
+        menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
         menu.exec(position)
         menu.deleteLater()
 

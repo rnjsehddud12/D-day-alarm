@@ -315,11 +315,66 @@ def test_right_click_on_row_requests_menu_at_screen_position(qtbot, widget):
     assert signal.args == ["b", QPoint(700, PADDING + ROW_HEIGHT + 2)]
 
 
-def test_right_click_outside_rows_requests_nothing(qtbot, widget):
+def test_right_click_outside_rows_asks_for_background_menu(qtbot, widget):
     widget.set_content(rows_with_ids("a"), 2)
 
-    with qtbot.assertNotEmitted(widget.row_context_requested):
+    with (
+        qtbot.assertNotEmitted(widget.row_context_requested),
+        qtbot.waitSignal(widget.background_context_requested) as signal,
+    ):
         send_context_menu(widget, PADDING + ROW_HEIGHT + 2)
+
+    assert signal.args == [QPoint(700, PADDING + ROW_HEIGHT + 2)]
+
+
+def test_right_click_on_empty_state_asks_for_background_menu(qtbot, widget):
+    with qtbot.waitSignal(widget.background_context_requested):
+        send_context_menu(widget, PADDING + 5)
+
+
+def test_left_click_on_empty_state_requests_new_project(qtbot, widget):
+    with qtbot.waitSignal(widget.new_project_requested):
+        click(widget, QPointF(30, PADDING + 5))
+
+
+def test_right_button_on_empty_state_does_not_request_new_project(qtbot, widget):
+    with qtbot.assertNotEmitted(widget.new_project_requested):
+        click(widget, QPointF(30, PADDING + 5), Qt.MouseButton.RightButton)
+
+
+def test_release_outside_empty_card_does_not_request_new_project(qtbot, widget):
+    with qtbot.assertNotEmitted(widget.new_project_requested):
+        send_mouse(widget, QEvent.Type.MouseButtonPress, QPointF(30, PADDING + 5))
+        send_mouse(widget, QEvent.Type.MouseButtonRelease, QPointF(-20, -20))
+
+
+def test_clicking_widget_with_rows_does_not_request_new_project(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 0)
+
+    with qtbot.assertNotEmitted(widget.new_project_requested):
+        click(widget, QPointF(30, PADDING + 5))
+
+
+def test_empty_state_looks_clickable_and_rows_do_not(widget):
+    assert widget.cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+    widget.set_content(rows_with_ids("a"), 0)
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    widget.set_content([], 0)
+    assert widget.cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+
+def test_empty_state_paints_add_hint(widget):
+    image = widget.grab().toImage()
+    pixels = (
+        image.pixelColor(x, y)
+        for x in range(image.width() // 2, image.width())
+        for y in range(image.height())
+    )
+
+    # 오른쪽 절반의 파란 안내 문구. 글자 가장자리는 배경과 섞이므로 색조로 본다.
+    assert any(pixel.blue() > pixel.red() + 40 for pixel in pixels)
 
 
 def test_changed_project_id_counts_as_changed_content(widget, monkeypatch):
