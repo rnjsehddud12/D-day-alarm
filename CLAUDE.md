@@ -1,0 +1,114 @@
+# CLAUDE.md — D-day Alarm
+
+이 파일은 Claude Code가 이 저장소에서 작업할 때 매번 먼저 읽는 프로젝트 안내서입니다.
+상세 기획은 `docs/SPEC.md`, 작업 순서는 `docs/ROADMAP.md`에 있습니다.
+
+## 프로젝트 한 줄 요약
+
+**"마감일이 달린 프로젝트 런처"** — Windows 화면 우측 상단에 항상 떠 있는 작은 위젯.
+가장 급한 마감(D-day)을 보여주고, 마우스를 올리거나 클릭하면 프로젝트별
+마일스톤(출발 → 경유 → 목적지), 진행도, 연결된 폴더/파일/URL 목록이 펼쳐지며 클릭 한 번으로 바로 엽니다.
+1차 사용자는 개발자 본인이고, 쓸 만해지면 GitHub에 공개합니다.
+
+## 기술 스택
+
+- **OS**: Windows 10/11 전용 (macOS/Linux 지원은 목표 아님. 단, 순수 로직은 OS 독립적으로 유지)
+- **언어**: Python 3.11+
+- **GUI**: PySide6 (Qt 6)
+- **테스트**: pytest (+ 필요 시 pytest-qt)
+- **린트/포맷**: ruff (`ruff check`, `ruff format`)
+- **패키징(v1.0)**: PyInstaller
+- **편집기**: VS Code, 터미널은 PowerShell
+
+## 자주 쓰는 명령 (PowerShell)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+
+python -m dday_alarm          # 앱 실행
+pytest                        # 테스트
+ruff check . ; ruff format .  # 린트 + 포맷
+```
+
+개발 중 실제 데이터를 건드리지 않으려면 `$env:DDAY_ALARM_DATA_DIR = ".\.devdata"` 를 설정하고 실행합니다.
+
+## 디렉토리 구조 (목표)
+
+```
+D-day-alarm/
+├─ CLAUDE.md
+├─ README.md
+├─ pyproject.toml
+├─ docs/
+│  ├─ SPEC.md            # 기능/데이터/UI 상세 기획
+│  └─ ROADMAP.md         # 버전별 체크리스트 (작업 순서)
+├─ src/dday_alarm/
+│  ├─ __main__.py        # 진입점 (python -m dday_alarm)
+│  ├─ app.py             # QApplication, 트레이 아이콘, 단일 인스턴스, 타이머
+│  ├─ models.py          # dataclass: Project, Milestone, Resource, Settings   ← Qt 금지
+│  ├─ storage.py         # JSON 로드/저장, 스키마 버전, 마이그레이션            ← Qt 금지
+│  ├─ logic.py           # D-day 계산, 다음 마일스톤, 정렬, 진행도             ← Qt 금지
+│  ├─ launcher.py        # 폴더/파일/URL 열기 (os.startfile, webbrowser)
+│  ├─ winapi.py          # ctypes로 쓰는 Windows API (전체화면 감지 등)
+│  ├─ notifier.py        # 알림 시점 계산 + 트레이 알림 (v0.2)
+│  └─ ui/
+│     ├─ overlay.py      # 우측 상단 위젯 (접힘 / 펼침)
+│     ├─ detail_panel.py # 클릭 시 고정되는 상세 패널
+│     ├─ project_dialog.py
+│     └─ theme.py        # 색상, 폰트, D-day 색상 임계값 상수
+└─ tests/
+   ├─ test_logic.py
+   └─ test_storage.py
+```
+
+## 아키텍처 규칙 (반드시 지킬 것)
+
+1. **`models.py`, `storage.py`, `logic.py`는 PySide6를 import하지 않는다.**
+   순수 Python으로 유지해야 단위 테스트가 쉽고, 나중에 MCP 서버(v1.x)가 같은 코드를 재사용할 수 있다.
+2. **UI는 데이터를 직접 수정하지 않는다.** UI → (`logic`/`storage`의 함수 호출) → 저장 → UI 갱신 순서로 흐른다.
+3. **Windows 전용 호출은 `launcher.py`와 `winapi.py`에만** 둔다. 다른 모듈에 `ctypes`, `os.startfile`, 레지스트리 코드를 흩뿌리지 않는다.
+4. **데이터는 사람이 읽을 수 있는 JSON 한 파일**(`%APPDATA%\DdayAlarm\data.json`)에 저장한다.
+   - 저장은 원자적으로: `data.json.tmp`에 쓴 뒤 `os.replace`. 직전 버전은 `data.json.bak`로 보관.
+   - 파일이 깨져 있으면 앱을 죽이지 말고 `data.corrupt-<timestamp>.json`으로 옮긴 뒤 빈 데이터로 시작하고 사용자에게 알린다.
+   - 최상위에 `schema_version`을 둔다. **스키마를 바꿀 때는 먼저 사용자에게 확인을 받고**, 버전을 올리고 `storage.py`에 마이그레이션 함수를 추가한다.
+5. **시간 처리**: 마감은 시각까지 저장한다(ISO 8601, 로컬 오프셋 포함, 예: `2026-11-20T17:00:00+09:00`).
+   `datetime.now().astimezone()`을 기준으로 한다. 날짜만 입력하면 기본 시각은 23:59.
+   D-day는 **달력 날짜 차이**로 계산한다(시각 차이 아님). 세부 규칙은 `docs/SPEC.md` §4 참고.
+6. **네트워크 호출 금지 (v0.3 이전)**. 채용 사이트 스크래핑은 범위 밖이다.
+
+## PySide6 / Windows 구현 메모
+
+- 위젯 창 플래그: `FramelessWindowHint | WindowStaysOnTopHint | Tool`.
+  `Tool`을 쓰면 작업표시줄과 Alt+Tab에서 숨겨진다. `WA_TranslucentBackground` 사용.
+- **완전히 투명한(alpha=0) 픽셀은 마우스 이벤트를 통과시킨다.** hover를 받으려면 배경 알파를 최소 1 이상으로 둔다.
+- 트레이 앱이므로 `app.setQuitOnLastWindowClosed(False)`.
+- 단일 인스턴스: `QLocalServer`/`QLocalSocket`. 두 번째 실행은 기존 인스턴스를 앞으로 불러오고 종료한다.
+- 위치: `QScreen.availableGeometry()`의 우측 상단에서 여백 16px. 모니터 구성이 바뀌면(`screenRemoved` 등) 화면 안으로 다시 배치한다.
+- hover 펼침은 300ms 지연, 마우스가 떠나면 500ms 후 접는다. (스치기만 해도 펼쳐지면 거슬림)
+- 갱신: `QTimer`로 60초마다 다시 그린다(자정을 넘기거나 절전에서 깨어난 경우도 이것으로 처리).
+- 전체화면 감지: `shell32.SHQueryUserNotificationState` 결과가 `QUNS_BUSY(2)`, `QUNS_RUNNING_D3D_FULL_SCREEN(3)`, `QUNS_PRESENTATION_MODE(4)`이면 위젯을 숨긴다(2초 간격 폴링).
+- 열기: 폴더/파일은 `os.startfile`, URL은 `webbrowser.open`. 경로가 없으면 예외로 죽지 말고 항목에 "경로 없음" 표시.
+
+## 코딩 컨벤션
+
+- 식별자(변수/함수/클래스)는 영어, 주석/docstring은 한국어 가능, **UI 문구는 한국어**.
+- 타입 힌트를 쓴다. 데이터 클래스는 `@dataclass`(필요 시 `slots=True`).
+- UI 문자열과 색상 상수는 한 곳(`ui/theme.py` 등)에 모아 하드코딩을 줄인다.
+- 새 로직 함수에는 pytest 테스트를 같이 추가한다. 특히 D-day 계산과 정렬은 경계값(자정, D-0, 지남, 마일스톤 없음)을 테스트한다.
+- 외부 의존성 추가는 최소화하고, 추가하면 `pyproject.toml`에 반영하고 이유를 커밋 메시지에 적는다.
+
+## 작업 방식 (Claude Code에게)
+
+1. 작업 시작 전에 `docs/ROADMAP.md`에서 **현재 버전의 체크되지 않은 첫 항목**을 확인하고, 한 번에 한 항목씩 진행한다.
+2. 항목이 크면 먼저 계획을 짧게 제시하고 진행한다. 기획이 애매하면 추측하지 말고 질문한다.
+3. 끝내기 전에 `ruff check .`와 `pytest`를 통과시킨다. GUI 동작은 사용자가 직접 확인해야 하므로 **수동 확인 방법**을 짧게 알려준다.
+4. 완료한 항목은 `docs/ROADMAP.md`에서 `[x]`로 체크한다. 기획이 바뀌면 `docs/SPEC.md`도 함께 고친다.
+5. 커밋은 사용자가 요청할 때만. 메시지는 Conventional Commits 형식(`feat:`, `fix:`, `refactor:`, `docs:`, `test:`)으로 쓴다.
+6. **하지 말 것**: 현재 로드맵 범위를 넘는 기능을 미리 구현하기, 스키마를 묻지 않고 바꾸기, 사용자 실제 데이터 폴더에 테스트 데이터 쓰기.
+
+## 현재 상태
+
+- 단계: **v0.1 (MVP) 착수 전** — 저장소에는 문서만 있음.
+- 다음 할 일: `docs/ROADMAP.md`의 v0.1 첫 항목(프로젝트 스캐폴딩).
