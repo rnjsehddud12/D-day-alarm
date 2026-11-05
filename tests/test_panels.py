@@ -3,9 +3,9 @@
 from datetime import timedelta
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QEnterEvent, QKeyEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollBar, QWidget
 
 from dday_alarm import app as app_module
 from dday_alarm import launcher, storage
@@ -303,6 +303,161 @@ def test_scroll_position_survives_rebuild(make_controller):
     controller.shell.rebuild()
 
     assert content(controller).scroll.verticalScrollBar().value() == value
+
+
+class WindowEvents(QObject):
+    """최상위 창의 표시와 숨김을 순서대로 기록한다."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[tuple[str, str]] = []
+
+    def eventFilter(self, watched, event):
+        if isinstance(watched, QWidget) and watched.isWindow():
+            if event.type() == QEvent.Type.Show:
+                self.events.append(("show", type(watched).__name__))
+            elif event.type() == QEvent.Type.Hide:
+                self.events.append(("hide", type(watched).__name__))
+        return False
+
+
+@pytest.fixture
+def window_events(qapp):
+    recorder = WindowEvents()
+    qapp.installEventFilter(recorder)
+    yield recorder.events
+    qapp.removeEventFilter(recorder)
+
+
+def rebuild_actions(controller) -> list:
+    return [
+        lambda: content(controller).milestone_buttons[0].click(),
+        lambda: content(controller).pin_button.click(),
+        lambda: content(controller).time_button.click(),
+        lambda: controller.shell.rebuild(),
+    ]
+
+
+@pytest.mark.parametrize("action_index", range(4))
+def test_detail_panel_keeps_full_height_when_content_is_rebuilt(controller, action_index):
+    """내용을 다시 만들 때 높이가 1px로 줄어 패널이 사라지던 버그."""
+    controller.open_detail(controller._data.projects[0].id)
+    assert controller.shell.panel.height() > 100
+
+    rebuild_actions(controller)[action_index]()
+
+    panel = controller.shell.panel
+    assert panel.height() > 100
+    assert panel.height() >= content(controller).sizeHint().height() - 1
+    assert content(controller).isVisible()
+
+
+def test_list_keeps_full_height_when_row_is_selected(controller):
+    controller.shell.show_list()
+    before = controller.shell.panel.height()
+
+    select(controller, 0)
+
+    # 작업 바가 생기므로 줄어들지 않고 늘어난다.
+    assert controller.shell.panel.height() > before
+    assert content(controller).isVisible()
+
+    select(controller, 0)
+    assert controller.shell.panel.height() == before
+
+
+def test_panel_height_fits_new_content_when_switching_views(controller):
+    controller.shell.show_list(pinned=True)
+    list_height = controller.shell.panel.height()
+
+    controller.open_detail(controller._data.projects[0].id)
+    assert controller.shell.panel.height() > 100
+
+    content(controller).back_button.click()
+    assert controller.shell.panel.height() == list_height
+
+
+def test_rebuild_shows_new_content_in_one_step_without_a_partial_frame(controller):
+    controller.open_detail(controller._data.projects[0].id)
+    panel = controller.shell.panel
+
+    controller.shell.rebuild()
+
+    assert panel.updatesEnabled()
+    assert content(controller).isVisible()
+    assert all(
+        child.isVisible()
+        for child in content(controller).findChildren(QWidget)
+        # 스크롤바는 내용이 넘칠 때만 나타나므로 제외한다.
+        if not child.isHidden() and not isinstance(child, QScrollBar)
+    )
+
+
+def test_opening_panel_shows_it_before_hiding_widget(controller, window_events):
+    window_events.clear()
+
+    controller.shell.show_list()
+
+    assert window_events.index(("show", "PanelWindow")) < window_events.index(
+        ("hide", "OverlayWidget")
+    )
+
+
+def test_closing_panel_shows_widget_before_hiding_panel(controller, window_events):
+    controller.shell.show_list(pinned=True)
+    window_events.clear()
+
+    controller.shell.collapse()
+
+    assert window_events.index(("show", "OverlayWidget")) < window_events.index(
+        ("hide", "PanelWindow")
+    )
+
+
+def test_switching_views_inside_panel_never_hides_a_window(controller, window_events):
+    controller.shell.show_list(pinned=True)
+    window_events.clear()
+
+    controller.open_detail(controller._data.projects[0].id)
+    content(controller).pin_button.click()
+    content(controller).back_button.click()
+
+    assert ("hide", "PanelWindow") not in window_events
+    assert ("hide", "OverlayWidget") not in window_events
+
+
+def test_always_on_top_change_does_not_hide_widget(controller, window_events):
+    window_events.clear()
+
+    controller.always_on_top_action.trigger()
+
+    assert window_events == []
+    assert not controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert controller.overlay.isVisible()
+
+    controller.always_on_top_action.trigger()
+    assert controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert window_events == []
+
+
+def test_always_on_top_setting_reaches_native_window(controller):
+    controller.always_on_top_action.trigger()
+
+    handle = controller.overlay.windowHandle()
+    assert not handle.flags() & Qt.WindowType.WindowStaysOnTopHint
+
+    controller.always_on_top_action.trigger()
+    assert handle.flags() & Qt.WindowType.WindowStaysOnTopHint
+
+
+def test_always_on_top_change_while_hidden_still_applies(controller):
+    controller.hide_widget()
+
+    controller.always_on_top_action.trigger()
+    controller.show_widget()
+
+    assert not controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert not controller.overlay.windowHandle().flags() & Qt.WindowType.WindowStaysOnTopHint
 
 
 def test_click_row_in_list_opens_detail(controller):

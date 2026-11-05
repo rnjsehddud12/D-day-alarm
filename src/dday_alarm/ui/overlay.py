@@ -122,11 +122,15 @@ class OverlayWidget(QWidget):
         return font
 
     def set_always_on_top(self, enabled: bool) -> None:
-        was_visible = self.isVisible()
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
-        # 창 플래그를 바꾸면 Qt가 창을 숨기므로 다시 보여준다.
-        if was_visible:
-            self.show()
+        handle = self.windowHandle()
+        if handle is None:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+            return
+        # setWindowFlag는 네이티브 창을 숨겼다 다시 만들어서 깜빡이므로 창에 직접 적용한다.
+        top = Qt.WindowType.WindowStaysOnTopHint
+        flags = self.windowFlags()
+        self.overrideWindowFlags(flags | top if enabled else flags & ~top)
+        handle.setFlag(top, enabled)
 
     def set_content(self, rows: list[OverlayRow], more_count: int) -> None:
         """내용이 같으면 아무것도 하지 않는다. 60초 갱신 대부분이 여기서 끝난다."""

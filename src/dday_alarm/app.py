@@ -304,12 +304,13 @@ class AppController(QObject):
         was_visible = self.shell.is_visible()
         old_overlay, old_shell = self.overlay, self.shell
         old_shell.collapse()
-        old_overlay.hide()
-        old_overlay.deleteLater()
-        old_shell.deleteLater()
         self._build_collapsed_view()
         self.overlay.set_content(*overlay_rows(self._data, now_local()))
         self.shell.set_visible(was_visible)
+        # 새 위젯을 먼저 보여서 아무 창도 없는 순간을 만들지 않는다.
+        old_overlay.hide()
+        old_overlay.deleteLater()
+        old_shell.deleteLater()
         self._save()
 
     def start(self) -> None:
@@ -534,6 +535,8 @@ class AppController(QObject):
         if active == self._fullscreen_active:
             return
         self._fullscreen_active = active
+        # 드문 일이고, 위젯이 왜 사라졌는지 나중에 로그로 확인할 수 있게 남긴다.
+        logger.info("전체화면 상태 변경: %s", active)
         if not active:
             self._show_over_fullscreen = False
         self._apply_fullscreen_visibility()

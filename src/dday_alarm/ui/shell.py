@@ -55,14 +55,21 @@ class PanelWindow(QWidget):
     def set_content(self, content: QWidget) -> None:
         """내용을 바꾸고 스크롤 위치는 유지한다."""
         scroll_value = self._scroll_value()
+        # 교체 중간 모습이 화면에 나가지 않도록 끝날 때까지 그리지 않는다.
+        self.setUpdatesEnabled(False)
         if self._content is not None:
             self._layout.removeWidget(self._content)
             self._content.hide()
             self._content.deleteLater()
         self._content = content
         self._layout.addWidget(content)
+        # 부모가 이미 보이면 Qt가 자식 표시를 다음 이벤트로 미룬다. 숨겨진 자식은 크기가 0으로
+        # 계산되어 창 높이가 1px이 되므로 여기서 바로 보여준다.
+        content.show()
         self.fit_to_screen()
+        self._layout.activate()
         self._restore_scroll(scroll_value)
+        self.setUpdatesEnabled(True)
 
     def _scroll_value(self) -> int | None:
         scroll = self._find_scroll()
@@ -305,22 +312,22 @@ class WidgetShell(QObject):
     def collapse(self) -> None:
         self.expand_timer.stop()
         self.collapse_timer.stop()
-        was_open = self._panel is not None
-        if was_open:
-            panel, self._panel = self._panel, None
-            panel.hide()
-            panel.deleteLater()
+        panel, self._panel = self._panel, None
         self.mode = Mode.COLLAPSED
         self._detail_id = None
         self._pinned = False
-        if was_open:
-            self.closed.emit()
-            if self._visible:
-                # 커서가 위젯 위에 남아 있으면 바로 다시 펼쳐지지 않게 한다.
-                self._ignore_hover_until_leave = self._cursor_inside(self._overlay.frameGeometry())
-                if self._ignore_hover_until_leave:
-                    self._hover_guard_timer.start()
-                self._overlay.show()
+        if panel is None:
+            return
+        if self._visible:
+            # 커서가 위젯 위에 남아 있으면 바로 다시 펼쳐지지 않게 한다.
+            self._ignore_hover_until_leave = self._cursor_inside(self._overlay.frameGeometry())
+            if self._ignore_hover_until_leave:
+                self._hover_guard_timer.start()
+            # 접힌 위젯을 먼저 보여서 아무 창도 없는 순간을 만들지 않는다.
+            self._overlay.show()
+        panel.hide()
+        panel.deleteLater()
+        self.closed.emit()
 
     def _show_content(self, content: QWidget, activate: bool) -> None:
         if self._panel is None:
@@ -331,10 +338,12 @@ class WidgetShell(QObject):
             self._panel.escape_pressed.connect(self.escape_pressed)
         self._panel.set_content(content)
         self._panel.set_anchor(self._overlay.frameGeometry().topRight())
-        self._overlay.hide()
         if self._visible:
+            # 패널을 다 그린 뒤에 접힌 위젯을 숨겨서 아무 창도 없는 순간을 만들지 않는다.
             self._panel.show()
             self._panel.raise_()
+            self._panel.repaint()
+            self._overlay.hide()
             if activate:
                 self.activate_panel()
 

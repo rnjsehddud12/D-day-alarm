@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -322,6 +322,27 @@ def test_switching_mode_replaces_widget_and_saves(make_controller):
     assert type(controller.overlay) is OverlayWidget
     assert controller.overlay.isVisible()
     assert storage.load().data.settings.display_mode is DisplayMode.FLOATING
+
+
+def test_switching_mode_shows_new_widget_before_hiding_old_one(qapp, make_controller):
+    controller = make_controller()
+    events = []
+
+    class Recorder(QObject):
+        def eventFilter(self, watched, event):
+            if isinstance(watched, OverlayWidget):
+                if event.type() == QEvent.Type.Show:
+                    events.append(("show", type(watched).__name__))
+                elif event.type() == QEvent.Type.Hide:
+                    events.append(("hide", type(watched).__name__))
+            return False
+
+    recorder = Recorder()
+    qapp.installEventFilter(recorder)
+    controller.edge_mode_action.trigger()
+    qapp.removeEventFilter(recorder)
+
+    assert events.index(("show", "EdgeWidget")) < events.index(("hide", "OverlayWidget"))
 
 
 def test_switching_mode_while_hidden_stays_hidden(make_controller):
