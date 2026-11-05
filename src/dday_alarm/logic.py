@@ -175,6 +175,16 @@ def update_project(project: Project, values: ProjectInput) -> None:
         target.due = values.due
 
 
+def complete_project(project: Project, now: datetime) -> None:
+    """목록에서만 빠진다. 데이터는 남겨서 나중에 보관함에서 복원할 수 있게 한다."""
+    project.status = ProjectStatus.DONE
+    project.completed_at = now
+
+
+def delete_project(data: AppData, project_id: str) -> None:
+    data.projects = [project for project in data.projects if project.id != project_id]
+
+
 def _milestone_title(values: ProjectInput) -> str:
     return values.milestone_title.strip() or DEFAULT_MILESTONE_TITLE
 

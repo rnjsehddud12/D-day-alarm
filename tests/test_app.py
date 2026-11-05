@@ -26,8 +26,10 @@ from dday_alarm.app import (
     log_uncaught_exception,
     tray_tooltip,
 )
-from dday_alarm.models import AppData, Milestone, Project, Settings
+from dday_alarm.logic import find_project
+from dday_alarm.models import AppData, Milestone, Project, ProjectStatus, Settings
 from dday_alarm.ui import theme
+from dday_alarm.ui.overlay import overlay_rows
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 11, 4, 14, 20, tzinfo=KST)
@@ -210,20 +212,186 @@ def test_second_dialog_does_not_open_while_one_is_open(qapp, controller):
     assert len(controller._data.projects) == 1
 
 
-def test_row_right_click_opens_real_menu_with_edit(qapp, controller):
+def test_row_right_click_opens_real_menu_with_edit_complete_delete(qapp, controller):
     project_id = controller._data.projects[0].id
     shown = []
 
     def act() -> None:
         popup = qapp.activePopupWidget()
-        shown.append([action.text() for action in popup.actions()])
+        shown.append([action.text() for action in popup.actions() if not action.isSeparator()])
         popup.close()
 
     QTimer.singleShot(0, act)
 
     controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
 
-    assert shown == [[theme.TEXT_EDIT]]
+    assert shown == [[theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE]]
+
+
+def choose_in_row_menu(qapp, controller, project_id: str, text: str, then=None) -> None:
+    """실제 우클릭 메뉴를 띄워 항목을 고른다. then은 항목이 연 모달 창을 처리한다."""
+
+    def act() -> None:
+        popup = qapp.activePopupWidget()
+        action = next(item for item in popup.actions() if item.text() == text)
+        if then is not None:
+            QTimer.singleShot(0, then)
+        action.trigger()
+        popup.close()
+
+    QTimer.singleShot(0, act)
+    controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
+
+
+def click_message_box_button(qapp, text: str) -> None:
+    box = qapp.activeModalWidget()
+    assert isinstance(box, QMessageBox)
+    next(button for button in box.buttons() if button.text() == text).click()
+
+
+@pytest.fixture
+def two_project_controller(qapp, monkeypatch):
+    monkeypatch.setattr(app_module, "now_local", lambda: NOW)
+    data = AppData(projects=[project_due_in("캡스톤", 2), project_due_in("전기기사", 6)])
+    app_controller = AppController(data)
+    app_controller.refresh()
+    yield app_controller
+    app_controller.refresh_timer.stop()
+    app_controller.tray.hide()
+    app_controller.overlay.deleteLater()
+
+
+def test_complete_removes_from_widget_and_keeps_data_after_restart(qapp, two_project_controller):
+    controller = two_project_controller
+    target = controller._data.projects[0]
+
+    choose_in_row_menu(qapp, controller, target.id, theme.TEXT_COMPLETE)
+
+    assert [row.name for row in controller.overlay._rows] == ["전기기사"]
+    reloaded = storage.load().data
+    saved = find_project(reloaded, target.id)
+    assert saved.status is ProjectStatus.DONE
+    assert saved.completed_at == NOW
+    assert saved.milestones[0].title == "마감"
+    assert [row.name for row in overlay_rows(reloaded, NOW)[0]] == ["전기기사"]
+
+
+def test_delete_confirmed_removes_project_and_survives_restart(qapp, two_project_controller):
+    controller = two_project_controller
+    target = controller._data.projects[0]
+
+    choose_in_row_menu(
+        qapp,
+        controller,
+        target.id,
+        theme.TEXT_DELETE,
+        then=lambda: click_message_box_button(qapp, theme.TEXT_DELETE),
+    )
+
+    assert [row.name for row in controller.overlay._rows] == ["전기기사"]
+    assert find_project(storage.load().data, target.id) is None
+
+
+def test_delete_cancelled_changes_nothing(qapp, two_project_controller):
+    controller = two_project_controller
+
+    choose_in_row_menu(
+        qapp,
+        controller,
+        controller._data.projects[0].id,
+        theme.TEXT_DELETE,
+        then=lambda: click_message_box_button(qapp, theme.TEXT_CANCEL),
+    )
+
+    assert len(controller._data.projects) == 2
+    assert not storage.data_path().exists()
+
+
+def test_delete_confirmation_names_project_and_defaults_to_cancel(qapp, two_project_controller):
+    controller = two_project_controller
+    seen = {}
+
+    def inspect() -> None:
+        box = qapp.activeModalWidget()
+        seen["text"] = box.text()
+        seen["default"] = box.defaultButton().text()
+        click_message_box_button(qapp, theme.TEXT_CANCEL)
+
+    QTimer.singleShot(0, inspect)
+    controller.confirm_delete_project(controller._data.projects[0].id)
+
+    assert "캡스톤" in seen["text"]
+    assert seen["default"] == theme.TEXT_CANCEL
+
+
+def test_escape_on_delete_confirmation_cancels(qapp, qtbot, two_project_controller):
+    controller = two_project_controller
+
+    QTimer.singleShot(0, lambda: qtbot.keyClick(qapp.activeModalWidget(), Qt.Key.Key_Escape))
+    controller.confirm_delete_project(controller._data.projects[0].id)
+
+    assert len(controller._data.projects) == 2
+
+
+def test_enter_on_delete_confirmation_cancels(qapp, qtbot, two_project_controller):
+    controller = two_project_controller
+
+    QTimer.singleShot(0, lambda: qtbot.keyClick(qapp.activeModalWidget(), Qt.Key.Key_Return))
+    controller.confirm_delete_project(controller._data.projects[0].id)
+
+    assert len(controller._data.projects) == 2
+
+
+def test_widget_shows_empty_state_after_last_project_is_gone(qapp, controller):
+    controller.refresh()
+
+    controller.mark_project_done(controller._data.projects[0].id)
+
+    assert controller.overlay._rows == []
+    assert controller.tray.toolTip().endswith(theme.TEXT_NO_PROJECTS)
+
+
+def test_more_count_updates_when_visible_project_is_completed(qapp, monkeypatch):
+    monkeypatch.setattr(app_module, "now_local", lambda: NOW)
+    projects = [project_due_in(f"프로젝트{index}", index + 1) for index in range(4)]
+    controller = AppController(AppData(projects=projects))
+    controller.refresh()
+    assert controller.overlay._more_count == 1
+
+    controller.mark_project_done(projects[0].id)
+
+    assert [row.name for row in controller.overlay._rows] == [
+        "프로젝트1",
+        "프로젝트2",
+        "프로젝트3",
+    ]
+    assert controller.overlay._more_count == 0
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_complete_and_delete_of_unknown_project_do_nothing(controller):
+    controller.mark_project_done("없는 id")
+    controller.confirm_delete_project("없는 id")
+
+    assert len(controller._data.projects) == 1
+    assert not storage.data_path().exists()
+
+
+def test_failed_save_after_delete_warns_and_keeps_running(controller, monkeypatch):
+    messages = []
+    monkeypatch.setattr(controller.tray, "showMessage", lambda _title, text: messages.append(text))
+
+    def fail_save(_data):
+        raise PermissionError("저장 거부")
+
+    monkeypatch.setattr(storage, "save", fail_save)
+    monkeypatch.setattr(controller, "_ask_delete", lambda _name: True)
+
+    controller.confirm_delete_project(controller._data.projects[0].id)
+
+    assert messages == [theme.TEXT_SAVE_FAILED]
+    assert controller._data.projects == []
 
 
 def test_choosing_edit_in_row_menu_edits_that_project(qapp, controller):

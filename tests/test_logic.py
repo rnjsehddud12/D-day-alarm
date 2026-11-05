@@ -9,10 +9,12 @@ from dday_alarm.logic import (
     ProjectInput,
     Urgency,
     add_project,
+    complete_project,
     current_milestone,
     days_until,
     dday_info,
     dday_label,
+    delete_project,
     due_from_local,
     edit_target_milestone,
     find_project,
@@ -229,6 +231,37 @@ def test_update_project_edits_only_current_milestone():
     assert current.due == at(11, 15)
     assert (done.title, done.due) == ("끝남", at(10, 1))
     assert (later.title, later.due) == ("나중", at(12, 1))
+
+
+def test_complete_project_sets_status_and_time_and_keeps_everything_else():
+    item = project("가", milestone(at(11, 20), "제출"), memo="메모")
+
+    complete_project(item, NOW)
+
+    assert item.status is ProjectStatus.DONE
+    assert item.completed_at == NOW
+    assert item.memo == "메모"
+    assert [entry.title for entry in item.milestones] == ["제출"]
+    assert sorted_active_projects([item]) == []
+
+
+def test_delete_project_removes_only_that_project():
+    keep = project("가")
+    remove = project("나")
+    data = AppData(projects=[keep, remove])
+
+    delete_project(data, remove.id)
+
+    assert data.projects == [keep]
+
+
+def test_delete_unknown_project_changes_nothing():
+    keep = project("가")
+    data = AppData(projects=[keep])
+
+    delete_project(data, "없음")
+
+    assert data.projects == [keep]
 
 
 def test_edit_target_is_latest_when_all_done():

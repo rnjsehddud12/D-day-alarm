@@ -18,7 +18,9 @@ from dday_alarm import __version__, storage, winapi
 from dday_alarm.logic import (
     ProjectInput,
     add_project,
+    complete_project,
     dday_info,
+    delete_project,
     find_project,
     sorted_active_projects,
     update_project,
@@ -244,8 +246,38 @@ class AppController(QObject):
     def _show_row_menu(self, project_id: str, position: QPoint) -> None:
         menu = QMenu()
         menu.addAction(theme.TEXT_EDIT, lambda: self.open_edit_project(project_id))
+        menu.addAction(theme.TEXT_COMPLETE, lambda: self.mark_project_done(project_id))
+        menu.addSeparator()
+        menu.addAction(theme.TEXT_DELETE, lambda: self.confirm_delete_project(project_id))
         menu.exec(position)
         menu.deleteLater()
+
+    def mark_project_done(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            complete_project(project, now_local())
+            self._after_data_change()
+
+    def confirm_delete_project(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None and self._ask_delete(project.name):
+            delete_project(self._data, project_id)
+            self._after_data_change()
+
+    def _ask_delete(self, name: str) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            theme.APP_NAME,
+            theme.TEXT_DELETE_CONFIRM.format(name=name),
+        )
+        delete_button = box.addButton(theme.TEXT_DELETE, QMessageBox.ButtonRole.DestructiveRole)
+        cancel_button = box.addButton(theme.TEXT_CANCEL, QMessageBox.ButtonRole.RejectRole)
+        # 실수로 Enter를 눌러도 지워지지 않게 한다.
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        confirmed = box.clickedButton() is delete_button
+        box.deleteLater()
+        return confirmed
 
     def _after_data_change(self) -> None:
         self.refresh()
