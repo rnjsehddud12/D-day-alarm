@@ -25,14 +25,46 @@ URGENCY_COLORS: dict[Urgency, tuple[str, str | None]] = {
     Urgency.OVERDUE: ("#FFFFFF", "#D92D30"),
 }
 
+ACCENT_COLOR = "#4F7CFF"
+CHECKBOX_OFF_BACKGROUND = "#2D2D2D"
+# 어두운 Fusion 스타일은 꺼진 체크박스를 강조색으로 채워서 켜진 것처럼 보인다.
+CHECKBOX_STYLE = (
+    "QCheckBox::indicator:unchecked:enabled {"
+    f" background: {CHECKBOX_OFF_BACKGROUND}; border: 1px solid #8A97A6; border-radius: 2px;"
+    " width: 14px; height: 14px }"
+)
+DIALOG_ERROR_COLOR = "#FF9A92"
+SWATCH_RING_COLOR = "#FFFFFF"
+# 프로젝트 색상 선택지 (색, 스크린 리더용 이름). 첫 번째가 기본값이다.
+PROJECT_COLORS: list[tuple[str, str]] = [
+    ("#4F7CFF", "파랑"),
+    ("#2EB8A6", "청록"),
+    ("#9B7BE8", "보라"),
+    ("#E86A8A", "분홍"),
+    ("#D9A441", "노랑"),
+    ("#8A97A6", "회색"),
+]
+
 TEXT_NEW_PROJECT = "새 프로젝트"
+TEXT_EDIT_PROJECT = "프로젝트 수정"
+TEXT_EDIT = "수정"
+TEXT_FIELD_NAME = "이름"
+TEXT_FIELD_NAME_PLACEHOLDER = "예: 캡스톤 디자인"
+TEXT_FIELD_COLOR = "색상"
+TEXT_FIELD_MILESTONE = "단계 이름"
+TEXT_FIELD_DUE = "마감일"
+TEXT_HAS_DUE = "마감일 지정"
+TEXT_NAME_REQUIRED = "이름을 입력하세요."
+TEXT_SAVE = "저장"
+TEXT_CANCEL = "취소"
+TEXT_COLOR_CUSTOM = "사용자 지정"
 TEXT_HIDE_WIDGET = "위젯 숨기기"
 TEXT_SHOW_WIDGET = "위젯 보이기"
 TEXT_ALWAYS_ON_TOP = "항상 위에 표시"
 TEXT_DDAY_SHOW_MINUTES = "D-day 당일 남은 시간 표시"
 TEXT_AUTOSTART = "컴퓨터 시작 시 실행"
 TEXT_QUIT = "종료"
-TEXT_SAVE_FAILED = "설정을 저장하지 못했습니다. 다시 켜면 이전 설정으로 돌아갑니다."
+TEXT_SAVE_FAILED = "저장하지 못했습니다. 앱을 다시 켜면 이번 변경 내용이 사라집니다."
 TEXT_AUTOSTART_FAILED = "컴퓨터 시작 시 실행 설정을 바꾸지 못했습니다."
 TEXT_NO_PROJECTS = "진행 중인 프로젝트 없음"
 TEXT_NOTHING_TO_DO = "할 일 없음"

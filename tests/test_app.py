@@ -7,7 +7,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QLockFile, Qt, QTimer
+from PySide6.QtCore import QDate, QLockFile, QPoint, Qt, QTimer
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QMessageBox, QSystemTrayIcon
 
@@ -126,6 +126,121 @@ def test_menu_has_new_project_hide_and_quit(controller):
     ]
     assert controller.tray.contextMenu() is controller.menu
     assert controller.toggle_widget_action.isEnabled()
+
+
+def fill_and_save_dialog(controller, name: str, due_date: QDate | None = None) -> None:
+    """모달 exec가 시작된 뒤에 실제 창을 채워 저장한다."""
+
+    def act() -> None:
+        dialog = controller._project_dialog
+        dialog.name_edit.setText(name)
+        if due_date is not None:
+            dialog.date_edit.setDate(due_date)
+        dialog.save_button.click()
+
+    QTimer.singleShot(0, act)
+
+
+def test_new_project_action_is_enabled_and_opens_real_dialog(qapp, controller):
+    assert controller.new_project_action.isEnabled()
+    fill_and_save_dialog(controller, "새 과제", QDate(2026, 12, 1))
+
+    controller.new_project_action.trigger()
+
+    names = [row.name for row in controller.overlay._rows]
+    assert "새 과제" in names
+
+
+def test_new_project_survives_restart(qapp, controller):
+    fill_and_save_dialog(controller, "새 과제", QDate(2026, 12, 1))
+
+    controller.open_new_project()
+
+    reloaded = storage.load().data
+    created = next(item for item in reloaded.projects if item.name == "새 과제")
+    assert created.milestones[0].due.date().isoformat() == "2026-12-01"
+    assert created.milestones[0].due.time().strftime("%H:%M") == "23:59"
+    assert created.milestones[0].due.utcoffset() is not None
+
+
+def test_cancelled_dialog_changes_nothing(qapp, controller):
+    QTimer.singleShot(0, lambda: controller._project_dialog.reject())
+
+    controller.open_new_project()
+
+    assert not storage.data_path().exists()
+    assert controller._project_dialog is None
+
+
+def test_edit_project_applies_immediately_and_survives_restart(qapp, controller):
+    project_id = controller._data.projects[0].id
+    fill_and_save_dialog(controller, "이름 바꿈")
+
+    controller.open_edit_project(project_id)
+
+    assert controller.overlay._rows[0].name == "이름 바꿈"
+    assert controller.tray.toolTip().splitlines()[1].startswith("이름 바꿈")
+    reloaded = storage.load().data
+    assert reloaded.projects[0].id == project_id
+    assert reloaded.projects[0].name == "이름 바꿈"
+
+
+def test_edit_unknown_project_does_nothing(controller):
+    controller.open_edit_project("없는 id")
+
+    assert controller._project_dialog is None
+
+
+def test_second_dialog_does_not_open_while_one_is_open(qapp, controller):
+    project_id = controller._data.projects[0].id
+    seen = []
+
+    def act() -> None:
+        first = controller._project_dialog
+        controller.open_new_project()
+        controller.open_edit_project(project_id)
+        seen.append(controller._project_dialog is first)
+        first.reject()
+
+    QTimer.singleShot(0, act)
+
+    controller.open_new_project()
+
+    assert seen == [True]
+    assert len(controller._data.projects) == 1
+
+
+def test_row_right_click_opens_real_menu_with_edit(qapp, controller):
+    project_id = controller._data.projects[0].id
+    shown = []
+
+    def act() -> None:
+        popup = qapp.activePopupWidget()
+        shown.append([action.text() for action in popup.actions()])
+        popup.close()
+
+    QTimer.singleShot(0, act)
+
+    controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
+
+    assert shown == [[theme.TEXT_EDIT]]
+
+
+def test_choosing_edit_in_row_menu_edits_that_project(qapp, controller):
+    project_id = controller._data.projects[0].id
+
+    def act() -> None:
+        popup = qapp.activePopupWidget()
+        fill_and_save_dialog(controller, "메뉴로 수정")
+        popup.actions()[0].trigger()
+        popup.close()
+
+    QTimer.singleShot(0, act)
+
+    controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
+
+    assert storage.load().data.projects[0].name == "메뉴로 수정"
+    assert controller.overlay._rows[0].name == "메뉴로 수정"
 
 
 def test_setting_actions_start_from_saved_values(qapp):

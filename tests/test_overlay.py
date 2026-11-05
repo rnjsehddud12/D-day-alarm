@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QGuiApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from dday_alarm.logic import NO_DUE_LABEL, Urgency
 from dday_alarm.models import AppData, Milestone, Project, ProjectStatus, Settings
@@ -74,9 +74,69 @@ def test_rows_exclude_inactive_projects_from_list_and_more_count():
 
 
 def test_row_carries_milestone_title_label_and_urgency():
-    [item], _ = overlay_rows(data_with(project("캡스톤", 2, title="최종발표")), NOW)
+    source = project("캡스톤", 2, title="최종발표")
 
-    assert item == OverlayRow("캡스톤", "#4F7CFF", "최종발표", "D-2", Urgency.URGENT)
+    [item], _ = overlay_rows(data_with(source), NOW)
+
+    assert item == OverlayRow("캡스톤", "#4F7CFF", "최종발표", "D-2", Urgency.URGENT, source.id)
+
+
+def rows_with_ids(*ids: str) -> list[OverlayRow]:
+    return [OverlayRow("가", "#4F7CFF", "", "D-1", Urgency.URGENT, item) for item in ids]
+
+
+@pytest.mark.parametrize(
+    ("y", "expected"),
+    [
+        pytest.param(PADDING - 1, None, id="above-rows"),
+        pytest.param(PADDING, "a", id="first-row-top"),
+        pytest.param(PADDING + ROW_HEIGHT - 1, "a", id="first-row-bottom"),
+        pytest.param(PADDING + ROW_HEIGHT, "b", id="second-row-top"),
+        pytest.param(PADDING + 2 * ROW_HEIGHT - 1, "b", id="second-row-bottom"),
+        pytest.param(PADDING + 2 * ROW_HEIGHT, None, id="more-line"),
+    ],
+)
+def test_project_id_at_maps_position_to_row(widget, y, expected):
+    widget.set_content(rows_with_ids("a", "b"), 3)
+
+    assert widget.project_id_at(y) == expected
+
+
+def test_project_id_at_with_no_rows(widget):
+    assert widget.project_id_at(PADDING + 1) is None
+
+
+def send_context_menu(widget: OverlayWidget, y: int) -> None:
+    local = QPoint(20, y)
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, local, QPoint(700, y))
+    QApplication.sendEvent(widget, event)
+
+
+def test_right_click_on_row_requests_menu_at_screen_position(qtbot, widget):
+    widget.set_content(rows_with_ids("a", "b"), 0)
+
+    with qtbot.waitSignal(widget.row_context_requested) as signal:
+        send_context_menu(widget, PADDING + ROW_HEIGHT + 2)
+
+    assert signal.args == ["b", QPoint(700, PADDING + ROW_HEIGHT + 2)]
+
+
+def test_right_click_outside_rows_requests_nothing(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 2)
+
+    with qtbot.assertNotEmitted(widget.row_context_requested):
+        send_context_menu(widget, PADDING + ROW_HEIGHT + 2)
+
+
+def test_changed_project_id_counts_as_changed_content(widget, monkeypatch):
+    widget.set_content(rows_with_ids("a"), 0)
+    repaints = []
+    monkeypatch.setattr(widget, "update", lambda: repaints.append(1))
+
+    widget.set_content(rows_with_ids("b"), 0)
+
+    assert repaints == [1]
+    assert widget.project_id_at(PADDING) == "b"
 
 
 def test_overdue_row_says_so_in_words():

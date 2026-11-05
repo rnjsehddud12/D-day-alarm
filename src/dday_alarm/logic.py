@@ -5,15 +5,17 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from math import ceil
 from typing import Any
 
-from dday_alarm.models import AppData, Milestone, Project, ProjectStatus
+from dday_alarm.models import AppData, Milestone, MilestoneKind, Project, ProjectStatus
 
 NO_DUE_LABEL = "기한 없음"
 ALL_DONE_LABEL = "완료 처리?"
+DEFAULT_MILESTONE_TITLE = "마감"
+DEFAULT_DUE_TIME = time(23, 59)
 
 # 남은 일수가 이 값 이하이면 해당 단계다. 단계별 색상은 ui/theme.py가 정한다.
 URGENT_MAX_DAYS = 3
@@ -27,6 +29,16 @@ class Urgency(StrEnum):
     URGENT = "urgent"  # 1~3일
     TODAY = "today"  # D-DAY
     OVERDUE = "overdue"  # 지남
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectInput:
+    """프로젝트 추가/수정 창에서 받은 값."""
+
+    name: str
+    color: str
+    milestone_title: str = DEFAULT_MILESTONE_TITLE
+    due: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,3 +126,58 @@ def sorted_active_projects(projects: Iterable[Project]) -> list[Project]:
 
 def update_settings(data: AppData, **changes: Any) -> None:
     data.settings = replace(data.settings, **changes)
+
+
+def due_from_local(day: date, at: time = DEFAULT_DUE_TIME) -> datetime:
+    """로컬 날짜와 시각을 오프셋이 붙은 마감 시각으로 만든다."""
+    return datetime.combine(day, at).astimezone()
+
+
+def find_project(data: AppData, project_id: str) -> Project | None:
+    return next((project for project in data.projects if project.id == project_id), None)
+
+
+def edit_target_milestone(project: Project) -> Milestone | None:
+    """수정 창이 다루는 마일스톤. 현재 마일스톤, 모두 완료했으면 가장 늦은 마일스톤."""
+    current = current_milestone(project)
+    if current is not None:
+        return current
+    return max(project.milestones, key=lambda milestone: milestone.due, default=None)
+
+
+def _clean_name(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError("프로젝트 이름이 비어 있음")
+    return cleaned
+
+
+def add_project(data: AppData, values: ProjectInput) -> Project:
+    project = Project(name=_clean_name(values.name), color=values.color)
+    if values.due is not None:
+        project.milestones.append(_new_milestone(values))
+    data.projects.append(project)
+    return project
+
+
+def update_project(project: Project, values: ProjectInput) -> None:
+    """마일스톤 하나만 고친다. 다른 마일스톤과 알 수 없는 필드는 그대로 둔다."""
+    project.name = _clean_name(values.name)
+    project.color = values.color
+    target = edit_target_milestone(project)
+    if values.due is None:
+        if target is not None:
+            project.milestones.remove(target)
+    elif target is None:
+        project.milestones.append(_new_milestone(values))
+    else:
+        target.title = _milestone_title(values)
+        target.due = values.due
+
+
+def _milestone_title(values: ProjectInput) -> str:
+    return values.milestone_title.strip() or DEFAULT_MILESTONE_TITLE
+
+
+def _new_milestone(values: ProjectInput) -> Milestone:
+    return Milestone(kind=MilestoneKind.GOAL, title=_milestone_title(values), due=values.due)

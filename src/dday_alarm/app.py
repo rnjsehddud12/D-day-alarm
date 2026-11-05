@@ -9,16 +9,25 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
-from PySide6.QtCore import QDir, QLockFile, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QDir, QLockFile, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from dday_alarm import __version__, storage, winapi
-from dday_alarm.logic import dday_info, sorted_active_projects, update_settings
-from dday_alarm.models import AppData, now_local
+from dday_alarm.logic import (
+    ProjectInput,
+    add_project,
+    dday_info,
+    find_project,
+    sorted_active_projects,
+    update_project,
+    update_settings,
+)
+from dday_alarm.models import AppData, Project, now_local
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
+from dday_alarm.ui.project_dialog import ProjectDialog
 
 logger = logging.getLogger("dday_alarm")
 
@@ -116,10 +125,12 @@ class AppController(QObject):
     def __init__(self, data: AppData, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._data = data
+        self._project_dialog: ProjectDialog | None = None
         self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
+        self.overlay.row_context_requested.connect(self._show_row_menu)
 
-        # 연결할 화면이 생기기 전까지 비활성으로 둔다 (ROADMAP v0.1 6번).
-        self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self, enabled=False)
+        self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
+        self.new_project_action.triggered.connect(self.open_new_project)
         self.toggle_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self)
         self.toggle_widget_action.triggered.connect(self.toggle_widget)
         # 설정 창이 생기기 전까지 트레이 메뉴에서 바꾼다 (ROADMAP v0.3).
@@ -200,6 +211,46 @@ class AppController(QObject):
         if reason is QSystemTrayIcon.ActivationReason.Trigger:
             self.show_widget()
 
+    def open_new_project(self) -> None:
+        values = self._ask_project_values(None)
+        if values is not None:
+            add_project(self._data, values)
+            self._after_data_change()
+
+    def open_edit_project(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        values = self._ask_project_values(project)
+        if values is not None:
+            update_project(project, values)
+            self._after_data_change()
+
+    def _ask_project_values(self, project: Project | None) -> ProjectInput | None:
+        # 트레이 메뉴는 모달 창이 떠 있어도 열리므로 창이 겹치지 않게 막는다.
+        if self._project_dialog is not None:
+            self._project_dialog.activateWindow()
+            return None
+        dialog = ProjectDialog(project)
+        self._project_dialog = dialog
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dialog.values()
+        finally:
+            self._project_dialog = None
+            dialog.deleteLater()
+
+    def _show_row_menu(self, project_id: str, position: QPoint) -> None:
+        menu = QMenu()
+        menu.addAction(theme.TEXT_EDIT, lambda: self.open_edit_project(project_id))
+        menu.exec(position)
+        menu.deleteLater()
+
+    def _after_data_change(self) -> None:
+        self.refresh()
+        self._save()
+
     def set_always_on_top(self, enabled: bool) -> None:
         update_settings(self._data, always_on_top=enabled)
         self.overlay.set_always_on_top(enabled)
@@ -207,8 +258,7 @@ class AppController(QObject):
 
     def set_dday_show_minutes(self, enabled: bool) -> None:
         update_settings(self._data, dday_show_minutes=enabled)
-        self.refresh()
-        self._save()
+        self._after_data_change()
 
     def set_autostart(self, enabled: bool) -> None:
         try:
@@ -278,6 +328,15 @@ def log_uncaught_exception(
     logger.critical("처리되지 않은 예외", exc_info=(exc_type, exc, traceback))
 
 
+def apply_app_style(app: QApplication) -> None:
+    """창과 메뉴를 위젯의 어두운 디자인에 맞춘다. 강조색은 시스템 색 대신 앱의 색을 쓴다."""
+    app.setStyle("Fusion")
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
+    palette = app.palette()
+    palette.setColor(QPalette.ColorRole.Accent, QColor(theme.ACCENT_COLOR))
+    app.setPalette(palette)
+
+
 def run() -> int:
     configure_logging()
     # Qt 이벤트 루프 안에서는 파이썬 시그널 처리기가 돌지 않아 Ctrl+C가 먹지 않는다.
@@ -287,6 +346,7 @@ def run() -> int:
     app.setApplicationName(theme.APP_NAME)
     # 트레이 앱이므로 안내창을 닫아도 종료되면 안 된다.
     app.setQuitOnLastWindowClosed(False)
+    apply_app_style(app)
 
     instance = SingleInstance(instance_server_name(storage.data_dir()))
     if not instance.acquire():

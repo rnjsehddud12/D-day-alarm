@@ -21,6 +21,9 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 모달 창이나 메뉴를 닫지 못한 GUI 테스트가 영원히 멈추지 않게 한다.
+faulthandler_timeout = 60
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 100

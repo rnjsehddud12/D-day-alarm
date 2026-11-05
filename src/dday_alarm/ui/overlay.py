@@ -7,9 +7,10 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -45,6 +46,7 @@ class OverlayRow:
     title: str
     label: str
     urgency: Urgency
+    project_id: str = ""
 
 
 def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
@@ -58,11 +60,13 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
         if info.urgency is Urgency.OVERDUE:
             label = f"{label} {theme.TEXT_OVERDUE_SUFFIX}"
         title = info.milestone.title if info.milestone else ""
-        rows.append(OverlayRow(project.name, project.color, title, label, info.urgency))
+        rows.append(OverlayRow(project.name, project.color, title, label, info.urgency, project.id))
     return rows, len(projects) - len(visible)
 
 
 class OverlayWidget(QWidget):
+    row_context_requested = Signal(str, QPoint)  # 프로젝트 id, 화면 좌표
+
     def __init__(self, opacity: float = 0.92, always_on_top: bool = True) -> None:
         super().__init__(
             None,
@@ -143,6 +147,17 @@ class OverlayWidget(QWidget):
                 self.move_to_corner, Qt.ConnectionType.UniqueConnection
             )
         self.move_to_corner()
+
+    def project_id_at(self, y: int) -> str | None:
+        index = (y - PADDING) // ROW_HEIGHT
+        if y < PADDING or index >= len(self._rows):
+            return None
+        return self._rows[index].project_id
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        project_id = self.project_id_at(event.pos().y())
+        if project_id is not None:
+            self.row_context_requested.emit(project_id, event.globalPos())
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
