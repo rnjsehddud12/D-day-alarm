@@ -146,7 +146,7 @@ def fill_and_save_dialog(controller, name: str, due_date: QDate | None = None) -
         dialog = controller._project_dialog
         dialog.name_edit.setText(name)
         if due_date is not None:
-            dialog.date_edit.setDate(due_date)
+            dialog.milestone_rows[0].date_edit.setDate(due_date)
         dialog.save_button.click()
 
     QTimer.singleShot(0, act)

@@ -2,15 +2,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from PySide6.QtCore import QDate, Qt, QTime
-from PySide6.QtGui import QColor, QInputMethodEvent
+from PySide6.QtGui import QInputMethodEvent
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton
 
-from dday_alarm.logic import DEFAULT_MILESTONE_TITLE
-from dday_alarm.models import Milestone, Project, Resource, ResourceType
+from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, MilestoneInput
+from dday_alarm.models import Milestone, MilestoneKind, Project, Resource, ResourceType
 from dday_alarm.ui import theme
 from dday_alarm.ui.project_dialog import (
-    MAX_VISIBLE_RESOURCE_ROWS,
-    RESOURCE_ROW_HEIGHT,
+    MAX_VISIBLE_ROWS,
+    ROW_HEIGHT,
     ProjectDialog,
 )
 
@@ -50,53 +50,97 @@ def test_new_project_defaults(make_dialog):
     assert dialog.windowTitle() == theme.TEXT_NEW_PROJECT
     assert dialog.name_edit.text() == ""
     assert selected_color(dialog) == theme.PROJECT_COLORS[0][0]
-    assert dialog.title_edit.text() == DEFAULT_MILESTONE_TITLE
-    assert dialog.has_due_check.isChecked()
-    assert dialog.date_edit.date() == QDate.currentDate()
-    assert dialog.time_edit.time() == QTime(23, 59)
+    [row] = dialog.milestone_rows
+    assert row.title_edit.text() == DEFAULT_MILESTONE_TITLE
+    assert row.kind() is MilestoneKind.GOAL
+    assert row.date_edit.date() == QDate.currentDate()
+    assert row.time_edit.time() == QTime(23, 59)
 
 
 def test_values_build_local_due_with_offset(make_dialog):
     dialog = make_dialog()
     dialog.name_edit.setText("  전기기사  ")
-    dialog.title_edit.setText(" 접수 마감 ")
-    dialog.date_edit.setDate(QDate(2026, 11, 20))
-    dialog.time_edit.setTime(QTime(18, 0))
+    [row] = dialog.milestone_rows
+    row.title_edit.setText(" 접수 마감 ")
+    row.date_edit.setDate(QDate(2026, 11, 20))
+    row.time_edit.setTime(QTime(18, 0))
 
     values = dialog.values()
 
     assert values.name == "전기기사"
-    assert values.milestone_title == "접수 마감"
-    assert values.due.replace(tzinfo=None) == datetime(2026, 11, 20, 18, 0)
-    assert values.due.utcoffset() is not None
+    [milestone] = values.milestones
+    assert milestone.title == "접수 마감"
+    assert milestone.due.replace(tzinfo=None) == datetime(2026, 11, 20, 18, 0)
+    assert milestone.due.utcoffset() is not None
+    assert milestone.id is None
 
 
 def test_blank_milestone_title_uses_default(make_dialog):
     dialog = make_dialog()
-    dialog.title_edit.setText("   ")
+    dialog.milestone_rows[0].title_edit.setText("   ")
 
-    assert dialog.values().milestone_title == DEFAULT_MILESTONE_TITLE
+    assert dialog.values().milestones[0].title == DEFAULT_MILESTONE_TITLE
 
 
-def test_unchecking_due_disables_fields_and_returns_no_due(make_dialog):
+def test_removing_every_row_means_no_due(qtbot, make_dialog):
     dialog = make_dialog()
 
-    dialog.has_due_check.setChecked(False)
+    qtbot.mouseClick(dialog.milestone_rows[0].remove_button, Qt.MouseButton.LeftButton)
 
-    assert not dialog.date_edit.isEnabled()
-    assert not dialog.time_edit.isEnabled()
-    assert dialog.values().due is None
+    assert dialog.milestone_rows == []
+    assert dialog.values().milestones == ()
 
 
-def test_unchecked_due_box_looks_empty_not_filled_with_accent(make_dialog):
+def test_adding_rows_sets_start_waypoint_goal_kinds(qtbot, make_dialog):
     dialog = make_dialog()
-    dialog.has_due_check.setChecked(False)
-    dialog.has_due_check.adjustSize()
 
-    image = dialog.has_due_check.grab().toImage()
-    center = image.pixelColor(8, image.height() // 2)
+    qtbot.mouseClick(dialog.add_milestone_button, Qt.MouseButton.LeftButton)
+    assert [row.kind() for row in dialog.milestone_rows] == [
+        MilestoneKind.START,
+        MilestoneKind.GOAL,
+    ]
 
-    assert center == QColor(theme.CHECKBOX_OFF_BACKGROUND)
+    qtbot.mouseClick(dialog.add_milestone_button, Qt.MouseButton.LeftButton)
+    assert [row.kind() for row in dialog.milestone_rows] == [
+        MilestoneKind.START,
+        MilestoneKind.WAYPOINT,
+        MilestoneKind.GOAL,
+    ]
+
+
+def test_new_row_starts_from_previous_date(make_dialog):
+    dialog = make_dialog()
+    dialog.milestone_rows[0].date_edit.setDate(QDate(2026, 12, 25))
+
+    dialog.add_new_milestone()
+
+    assert dialog.milestone_rows[1].date_edit.date() == QDate(2026, 12, 25)
+
+
+def test_add_after_removing_all_starts_with_goal(make_dialog):
+    dialog = make_dialog()
+    dialog.milestone_rows[0].remove_button.click()
+
+    dialog.add_new_milestone()
+
+    assert [row.kind() for row in dialog.milestone_rows] == [MilestoneKind.GOAL]
+
+
+def test_changing_kind_in_row_is_returned(make_dialog):
+    dialog = make_dialog()
+    row = dialog.milestone_rows[0]
+
+    row.kind_combo.setCurrentIndex(row.kind_combo.findData(MilestoneKind.WAYPOINT.value))
+
+    assert dialog.values().milestones[0].kind is MilestoneKind.WAYPOINT
+
+
+def test_kind_combo_shows_korean_names(make_dialog):
+    combo = make_dialog().milestone_rows[0].kind_combo
+
+    names = [combo.itemText(index) for index in range(combo.count())]
+
+    assert names == ["출발", "경유", "목적지"]
 
 
 def test_new_project_has_no_resources(make_dialog):
@@ -273,12 +317,12 @@ def test_resource_list_is_hidden_when_empty_and_height_is_capped(make_dialog):
     dialog.show()
     assert not dialog._resource_scroll.isVisible()
 
-    for index in range(MAX_VISIBLE_RESOURCE_ROWS + 3):
+    for index in range(MAX_VISIBLE_ROWS + 3):
         dialog._add_resource(ResourceType.URL, f"https://a{index}.com")
 
     assert dialog._resource_scroll.isVisible()
-    assert dialog._resource_scroll.height() == MAX_VISIBLE_RESOURCE_ROWS * RESOURCE_ROW_HEIGHT
-    assert len(dialog.values().resources) == MAX_VISIBLE_RESOURCE_ROWS + 3
+    assert dialog._resource_scroll.height() == MAX_VISIBLE_ROWS * ROW_HEIGHT
+    assert len(dialog.values().resources) == MAX_VISIBLE_ROWS + 3
 
 
 def test_color_swatch_selection_is_exclusive(qtbot, make_dialog):
@@ -299,35 +343,44 @@ def test_swatches_have_accessible_names(make_dialog):
 
 
 def test_edit_project_prefills_fields(make_dialog):
-    dialog = make_dialog(project_with(Milestone(title="시연", due=DUE)))
+    dialog = make_dialog(project_with(Milestone(title="시연", due=DUE, kind=MilestoneKind.START)))
 
     assert dialog.windowTitle() == theme.TEXT_EDIT_PROJECT
     assert dialog.name_edit.text() == "캡스톤"
     assert selected_color(dialog) == "#2EB8A6"
-    assert dialog.title_edit.text() == "시연"
-    assert dialog.has_due_check.isChecked()
+    [row] = dialog.milestone_rows
+    assert row.title_edit.text() == "시연"
+    assert row.kind() is MilestoneKind.START
     local_due = DUE.astimezone()
-    assert dialog.date_edit.date().toPython() == local_due.date()
-    assert dialog.time_edit.time().toPython().replace(second=0) == local_due.time()
+    assert row.date_edit.date().toPython() == local_due.date()
+    assert row.time_edit.time().toPython().replace(second=0) == local_due.time()
 
 
-def test_edit_without_changes_returns_same_values(make_dialog):
-    dialog = make_dialog(project_with(Milestone(title="시연", due=DUE)))
+def test_edit_without_changes_returns_same_values_and_ids(make_dialog):
+    milestone = Milestone(title="시연", due=DUE)
+    dialog = make_dialog(project_with(milestone))
 
     values = dialog.values()
 
     assert values.name == "캡스톤"
     assert values.color == "#2EB8A6"
-    assert values.milestone_title == "시연"
-    assert values.due == DUE
+    assert values.milestones == (MilestoneInput("시연", DUE, MilestoneKind.GOAL, milestone.id),)
 
 
-def test_edit_project_without_due_starts_unchecked(make_dialog):
+def test_edit_shows_all_milestones_in_due_order(make_dialog):
+    late = Milestone(title="면접", due=DUE + timedelta(days=7))
+    early = Milestone(title="서류", due=DUE)
+
+    dialog = make_dialog(project_with(late, early))
+
+    assert [row.title_edit.text() for row in dialog.milestone_rows] == ["서류", "면접"]
+
+
+def test_edit_project_without_due_starts_with_no_rows(make_dialog):
     dialog = make_dialog(project_with())
 
-    assert not dialog.has_due_check.isChecked()
-    assert dialog.has_due_check.isEnabled()
-    assert dialog.values().due is None
+    assert dialog.milestone_rows == []
+    assert dialog.values().milestones == ()
 
 
 def test_custom_color_from_file_is_kept(make_dialog):
@@ -335,18 +388,6 @@ def test_custom_color_from_file_is_kept(make_dialog):
 
     assert selected_color(dialog) == "#123456"
     assert dialog.values().color == "#123456"
-
-
-def test_due_cannot_be_removed_when_project_has_several_milestones(make_dialog):
-    dialog = make_dialog(
-        project_with(
-            Milestone(title="서류", due=DUE),
-            Milestone(title="면접", due=DUE + timedelta(days=7)),
-        )
-    )
-
-    assert not dialog.has_due_check.isEnabled()
-    assert dialog.title_edit.text() == "서류"
 
 
 @pytest.mark.parametrize("name", ["", "   "])

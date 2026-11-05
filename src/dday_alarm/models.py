@@ -163,6 +163,7 @@ class Milestone:
     done: bool = False
     done_at: datetime | None = None
     note: str = ""
+    notified_hours: list[int] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -175,6 +176,7 @@ class Milestone:
             done=_get(data, "done", bool, False),
             done_at=_optional_datetime(data, "done_at"),
             note=_get(data, "note", str, ""),
+            notified_hours=_checked_hours(_get(data, "notified_hours", list, [])),
             extra=_extra(cls, data),
         )
 

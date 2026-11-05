@@ -5,7 +5,7 @@ from dataclasses import replace
 from PySide6.QtCore import QDate, QDir, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
+    QComboBox,
     QDateEdit,
     QDialog,
     QFileDialog,
@@ -24,23 +24,93 @@ from PySide6.QtWidgets import (
 from dday_alarm.logic import (
     DEFAULT_DUE_TIME,
     DEFAULT_MILESTONE_TITLE,
+    MilestoneInput,
     ProjectInput,
     default_resource_label,
     due_from_local,
-    edit_target_milestone,
     new_resource,
     normalize_url,
+    sorted_milestones,
 )
-from dday_alarm.models import Project, Resource, ResourceType
+from dday_alarm.models import Milestone, MilestoneKind, Project, Resource, ResourceType
 from dday_alarm.ui import theme
 
-DIALOG_WIDTH = 520
-RESOURCE_ROW_HEIGHT = 34
-MAX_VISIBLE_RESOURCE_ROWS = 5
+DIALOG_WIDTH = 640
+ROW_HEIGHT = 34
+MAX_VISIBLE_ROWS = 5
 REMOVE_BUTTON_SIZE = 26
 SWATCH_SIZE = 24
 DATE_FORMAT = "yyyy-MM-dd"
 TIME_FORMAT = "HH:mm"
+
+
+class MilestoneRow(QWidget):
+    """단계 한 줄: 종류, 이름, 날짜, 시각, 삭제 버튼."""
+
+    def __init__(self, milestone: Milestone | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.milestone_id = milestone.id if milestone else None
+
+        self.kind_combo = QComboBox()
+        for kind, name in theme.MILESTONE_KIND_NAMES.items():
+            self.kind_combo.addItem(name, kind.value)
+        self.kind_combo.setAccessibleName(theme.TEXT_MILESTONE_KIND)
+        self.title_edit = QLineEdit(milestone.title if milestone else DEFAULT_MILESTONE_TITLE)
+        self.title_edit.setAccessibleName(theme.TEXT_FIELD_MILESTONE)
+        self.date_edit = QDateEdit(calendarPopup=True, displayFormat=DATE_FORMAT)
+        self.time_edit = QTimeEdit(displayFormat=TIME_FORMAT)
+        self.remove_button = QPushButton("×", autoDefault=False)
+        self.remove_button.setFixedSize(REMOVE_BUTTON_SIZE, REMOVE_BUTTON_SIZE)
+        self.remove_button.setAccessibleName(theme.TEXT_MILESTONE_REMOVE)
+        self.remove_button.setToolTip(theme.TEXT_MILESTONE_REMOVE)
+
+        if milestone is not None:
+            self.set_kind(milestone.kind)
+            local_due = milestone.due.astimezone()
+            self.date_edit.setDate(local_due.date())
+            self.time_edit.setTime(local_due.time())
+        else:
+            self.set_kind(MilestoneKind.GOAL)
+            self.date_edit.setDate(QDate.currentDate())
+            self.time_edit.setTime(DEFAULT_DUE_TIME)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.kind_combo)
+        layout.addWidget(self.title_edit, 1)
+        layout.addWidget(self.date_edit)
+        layout.addWidget(self.time_edit)
+        layout.addWidget(self.remove_button)
+
+    def kind(self) -> MilestoneKind:
+        return MilestoneKind(self.kind_combo.currentData())
+
+    def set_kind(self, kind: MilestoneKind) -> None:
+        self.kind_combo.setCurrentIndex(self.kind_combo.findData(kind.value))
+
+    def value(self) -> MilestoneInput:
+        return MilestoneInput(
+            title=self.title_edit.text().strip() or DEFAULT_MILESTONE_TITLE,
+            due=due_from_local(self.date_edit.date().toPython(), self.time_edit.time().toPython()),
+            kind=self.kind(),
+            id=self.milestone_id,
+        )
+
+
+def _make_scroll_list() -> tuple[QScrollArea, QVBoxLayout]:
+    rows = QVBoxLayout()
+    rows.setContentsMargins(0, 0, 0, 0)
+    container = QWidget()
+    container.setLayout(rows)
+    scroll = QScrollArea(widgetResizable=True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidget(container)
+    return scroll, rows
+
+
+def _fit_scroll(scroll: QScrollArea, count: int) -> None:
+    scroll.setFixedHeight(min(count, MAX_VISIBLE_ROWS) * ROW_HEIGHT)
+    scroll.setVisible(count > 0)
 
 
 class ProjectDialog(QDialog):
@@ -48,7 +118,6 @@ class ProjectDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_EDIT_PROJECT if project else theme.TEXT_NEW_PROJECT)
         self.setMinimumWidth(DIALOG_WIDTH)
-        target = edit_target_milestone(project) if project else None
 
         self.name_edit = QLineEdit(project.name if project else "")
         self.name_edit.setPlaceholderText(theme.TEXT_FIELD_NAME_PLACEHOLDER)
@@ -60,38 +129,11 @@ class ProjectDialog(QDialog):
         self.color_group = QButtonGroup(self)
         color_row = self._build_color_row(project.color if project else None)
 
-        self.title_edit = QLineEdit(target.title if target else DEFAULT_MILESTONE_TITLE)
-
-        # 새 프로젝트는 마감일이 있는 쪽을 기본으로 한다.
-        self.has_due_check = QCheckBox(theme.TEXT_HAS_DUE)
-        self.has_due_check.setStyleSheet(theme.CHECKBOX_STYLE)
-        self.has_due_check.setChecked(project is None or target is not None)
-        # 마일스톤이 여러 개면 하나만 지워도 D-day가 다른 단계로 넘어가므로 v0.2 편집 UI에 맡긴다.
-        self.has_due_check.setEnabled(project is None or len(project.milestones) <= 1)
-
-        self.date_edit = QDateEdit(calendarPopup=True, displayFormat=DATE_FORMAT)
-        self.time_edit = QTimeEdit(displayFormat=TIME_FORMAT)
-        if target is not None:
-            local_due = target.due.astimezone()
-            self.date_edit.setDate(local_due.date())
-            self.time_edit.setTime(local_due.time())
-        else:
-            self.date_edit.setDate(QDate.currentDate())
-            self.time_edit.setTime(DEFAULT_DUE_TIME)
-        self.has_due_check.toggled.connect(self._sync_due_enabled)
-        self._sync_due_enabled(self.has_due_check.isChecked())
-
-        due_row = QHBoxLayout()
-        due_row.addWidget(self.has_due_check)
-        due_row.addWidget(self.date_edit, 1)
-        due_row.addWidget(self.time_edit)
-
         form = QFormLayout()
         form.addRow(theme.TEXT_FIELD_NAME, self.name_edit)
         form.addRow("", self.error_label)
         form.addRow(theme.TEXT_FIELD_COLOR, color_row)
-        form.addRow(theme.TEXT_FIELD_MILESTONE, self.title_edit)
-        form.addRow(theme.TEXT_FIELD_DUE, due_row)
+        form.addRow(theme.TEXT_MILESTONES, self._build_milestone_section(project))
         form.addRow(theme.TEXT_RESOURCES, self._build_resource_section(project))
 
         self.cancel_button = QPushButton(theme.TEXT_CANCEL)
@@ -130,17 +172,55 @@ class ProjectDialog(QDialog):
         row.addStretch(1)
         return row
 
+    def _build_milestone_section(self, project: Project | None) -> QVBoxLayout:
+        self._milestone_scroll, self._milestone_rows = _make_scroll_list()
+        self.milestone_rows: list[MilestoneRow] = []
+        if project is None:
+            # 새 프로젝트는 마감일이 있는 쪽을 기본으로 한다.
+            self._add_milestone_row(None)
+        else:
+            for milestone in sorted_milestones(project):
+                self._add_milestone_row(milestone)
+        self.add_milestone_button = QPushButton(theme.TEXT_ADD_MILESTONE, autoDefault=False)
+        self.add_milestone_button.clicked.connect(self.add_new_milestone)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.add_milestone_button)
+        add_row.addStretch(1)
+
+        section = QVBoxLayout()
+        section.addWidget(self._milestone_scroll)
+        section.addLayout(add_row)
+        return section
+
+    def _add_milestone_row(self, milestone: Milestone | None) -> MilestoneRow:
+        row = MilestoneRow(milestone)
+        row.remove_button.clicked.connect(lambda: self._remove_milestone_row(row))
+        self.milestone_rows.append(row)
+        self._milestone_rows.addWidget(row)
+        _fit_scroll(self._milestone_scroll, len(self.milestone_rows))
+        return row
+
+    def _remove_milestone_row(self, row: MilestoneRow) -> None:
+        self.milestone_rows.remove(row)
+        self._milestone_rows.removeWidget(row)
+        row.deleteLater()
+        _fit_scroll(self._milestone_scroll, len(self.milestone_rows))
+
+    def add_new_milestone(self) -> None:
+        """새 줄을 목적지로 두고, 목적지였던 앞 줄은 출발이나 경유로 바꾼다 (SPEC §3)."""
+        previous = self.milestone_rows[-1] if self.milestone_rows else None
+        if previous is not None and previous.kind() is MilestoneKind.GOAL:
+            first = len(self.milestone_rows) == 1
+            previous.set_kind(MilestoneKind.START if first else MilestoneKind.WAYPOINT)
+        row = self._add_milestone_row(None)
+        if previous is not None:
+            row.date_edit.setDate(previous.date_edit.date())
+        row.title_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+
     def _build_resource_section(self, project: Project | None) -> QVBoxLayout:
         # 복사본을 고친다. 취소하면 원본 프로젝트는 그대로다.
         self._resources: list[Resource] = [replace(r) for r in project.resources] if project else []
-
-        self._resource_rows = QVBoxLayout()
-        self._resource_rows.setContentsMargins(0, 0, 0, 0)
-        container = QWidget()
-        container.setLayout(self._resource_rows)
-        self._resource_scroll = QScrollArea(widgetResizable=True)
-        self._resource_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._resource_scroll.setWidget(container)
+        self._resource_scroll, self._resource_rows = _make_scroll_list()
 
         self.pick_folder_button = QPushButton(theme.TEXT_PICK_FOLDER, autoDefault=False)
         self.pick_folder_button.clicked.connect(self._on_pick_folder)
@@ -173,9 +253,7 @@ class ProjectDialog(QDialog):
             self._resource_rows.takeAt(0).widget().deleteLater()
         for resource in self._resources:
             self._resource_rows.addWidget(self._make_resource_row(resource))
-        visible = min(len(self._resources), MAX_VISIBLE_RESOURCE_ROWS)
-        self._resource_scroll.setFixedHeight(visible * RESOURCE_ROW_HEIGHT)
-        self._resource_scroll.setVisible(bool(self._resources))
+        _fit_scroll(self._resource_scroll, len(self._resources))
 
     def _make_resource_row(self, resource: Resource) -> QWidget:
         kind = QLabel(theme.RESOURCE_TYPE_NAMES[resource.type])
@@ -249,10 +327,6 @@ class ProjectDialog(QDialog):
     def _clear_link_error(self) -> None:
         self.link_error_label.hide()
 
-    def _sync_due_enabled(self, enabled: bool) -> None:
-        self.date_edit.setEnabled(enabled)
-        self.time_edit.setEnabled(enabled)
-
     def _clear_error(self) -> None:
         self.error_label.hide()
 
@@ -267,14 +341,10 @@ class ProjectDialog(QDialog):
             self.accept()
 
     def values(self) -> ProjectInput:
-        due = None
-        if self.has_due_check.isChecked():
-            due = due_from_local(self.date_edit.date().toPython(), self.time_edit.time().toPython())
         return ProjectInput(
             name=self.name_edit.text().strip(),
             color=self.color_group.checkedButton().property("hex_color"),
-            milestone_title=self.title_edit.text().strip() or DEFAULT_MILESTONE_TITLE,
-            due=due,
+            milestones=tuple(row.value() for row in self.milestone_rows),
             resources=tuple(self._resources_with_labels()),
         )
 

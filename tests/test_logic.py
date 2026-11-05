@@ -6,9 +6,13 @@ from dday_alarm.logic import (
     ALL_DONE_LABEL,
     DEFAULT_MILESTONE_TITLE,
     NO_DUE_LABEL,
+    MilestoneInput,
     ProjectInput,
     Urgency,
     add_project,
+    all_milestones_done,
+    archive_project,
+    complete_current_milestone,
     complete_project,
     current_milestone,
     days_until,
@@ -17,12 +21,18 @@ from dday_alarm.logic import (
     default_resource_label,
     delete_project,
     due_from_local,
-    edit_target_milestone,
     find_project,
+    format_due,
     new_resource,
     normalize_url,
+    project_progress,
+    remaining_text,
     resources_by_type,
+    set_milestone_done,
+    set_pinned,
+    set_progress_mode,
     sorted_active_projects,
+    sorted_milestones,
     update_project,
     update_settings,
     urgency_for_days,
@@ -31,6 +41,7 @@ from dday_alarm.models import (
     AppData,
     Milestone,
     MilestoneKind,
+    ProgressMode,
     Project,
     ProjectStatus,
     Resource,
@@ -155,21 +166,24 @@ def test_find_project():
     assert find_project(data, "없음") is None
 
 
-def test_add_project_with_due_creates_single_goal_milestone():
+def test_add_project_stores_milestones_sorted_by_due():
     data = AppData()
-    due = at(11, 20, 17, 0)
+    first = MilestoneInput("서류", at(11, 20, 17, 0), MilestoneKind.START)
+    last = MilestoneInput("면접", at(12, 1, 9, 0), MilestoneKind.GOAL)
 
-    created = add_project(data, ProjectInput("  과제  ", "#2EB8A6", "제출", due))
+    created = add_project(data, ProjectInput("  과제  ", "#2EB8A6", (last, first)))
 
     assert data.projects == [created]
     assert created.name == "과제"
     assert created.color == "#2EB8A6"
-    [only] = created.milestones
-    assert (only.title, only.due, only.kind, only.done) == ("제출", due, MilestoneKind.GOAL, False)
+    assert [(item.title, item.kind) for item in created.milestones] == [
+        ("서류", MilestoneKind.START),
+        ("면접", MilestoneKind.GOAL),
+    ]
     assert created.created_at.utcoffset() is not None
 
 
-def test_add_project_without_due_has_no_milestone():
+def test_add_project_without_milestones_has_no_due():
     created = add_project(AppData(), ProjectInput("과제", "#2EB8A6"))
 
     assert created.milestones == []
@@ -178,7 +192,9 @@ def test_add_project_without_due_has_no_milestone():
 
 @pytest.mark.parametrize("title", ["", "   "])
 def test_blank_milestone_title_becomes_default(title):
-    created = add_project(AppData(), ProjectInput("과제", "#000000", title, at(11, 20)))
+    values = ProjectInput("과제", "#000000", (MilestoneInput(title, at(11, 20)),))
+
+    created = add_project(AppData(), values)
 
     assert created.milestones[0].title == DEFAULT_MILESTONE_TITLE
 
@@ -198,33 +214,37 @@ def test_empty_name_is_rejected(name):
 
 
 def test_update_project_changes_fields_and_keeps_identity_and_unknown_data():
-    target = milestone(at(11, 20), "서류")
+    target = milestone(at(11, 20), "서류", done=True)
     target.note = "메모 유지"
     target.extra = {"future": 1}
     item = project("가", target, pinned=True, memo="메모", extra={"future": 2})
     created_at = item.created_at
-    target_id = target.id
+    edited = MilestoneInput("면접", at(12, 1, 9, 0), MilestoneKind.WAYPOINT, target.id)
 
-    update_project(item, ProjectInput("나", "#E86A8A", "면접", at(12, 1, 9, 0)))
+    update_project(item, ProjectInput("나", "#E86A8A", (edited,)))
 
     assert (item.name, item.color, item.pinned, item.memo) == ("나", "#E86A8A", True, "메모")
     assert item.created_at == created_at
     assert item.extra == {"future": 2}
     [only] = item.milestones
-    assert only.id == target_id
-    assert (only.title, only.due) == ("면접", at(12, 1, 9, 0))
-    assert (only.note, only.extra) == ("메모 유지", {"future": 1})
+    assert only is target
+    assert (only.title, only.due, only.kind) == ("면접", at(12, 1, 9, 0), MilestoneKind.WAYPOINT)
+    assert (only.note, only.extra, only.done) == ("메모 유지", {"future": 1}, True)
 
 
-def test_update_project_can_add_due_to_project_without_one():
-    item = project("가")
+def test_update_project_adds_removes_and_resorts_milestones():
+    keep = milestone(at(11, 10), "유지")
+    remove = milestone(at(11, 20), "삭제")
+    item = project("가", keep, remove)
+    moved = MilestoneInput("유지", at(12, 20), keep.kind, keep.id)
+    added = MilestoneInput("추가", at(12, 1))
 
-    update_project(item, ProjectInput("가", "#000000", "제출", at(11, 20)))
+    update_project(item, ProjectInput("가", "#000000", (moved, added)))
 
-    assert [entry.title for entry in item.milestones] == ["제출"]
+    assert [entry.title for entry in item.milestones] == ["추가", "유지"]
 
 
-def test_update_project_can_remove_due():
+def test_update_project_can_remove_all_milestones():
     item = project("가", milestone(at(11, 20)))
 
     update_project(item, ProjectInput("가", "#000000"))
@@ -232,18 +252,158 @@ def test_update_project_can_remove_due():
     assert item.milestones == []
 
 
-def test_update_project_edits_only_current_milestone():
-    done = milestone(at(10, 1), "끝남", done=True)
-    current = milestone(at(11, 10), "현재")
-    later = milestone(at(12, 1), "나중")
-    item = project("가", later, done, current)
+def test_moving_due_resets_notification_record_but_renaming_does_not():
+    target = milestone(at(11, 20), "서류")
+    target.notified_hours = [72]
+    item = project("가", target)
 
-    update_project(item, ProjectInput("가", "#000000", "바뀐 현재", at(11, 15)))
+    renamed = MilestoneInput("새 이름", at(11, 20), target.kind, target.id)
+    update_project(item, ProjectInput("가", "#000000", (renamed,)))
+    assert target.notified_hours == [72]
 
-    assert current.title == "바뀐 현재"
-    assert current.due == at(11, 15)
-    assert (done.title, done.due) == ("끝남", at(10, 1))
-    assert (later.title, later.due) == ("나중", at(12, 1))
+    moved = MilestoneInput("새 이름", at(11, 21), target.kind, target.id)
+    update_project(item, ProjectInput("가", "#000000", (moved,)))
+    assert target.notified_hours == []
+
+
+def test_sorted_milestones_does_not_change_stored_order():
+    late = milestone(at(12, 1), "나중")
+    early = milestone(at(11, 1), "먼저")
+    item = project("가", late, early)
+
+    assert sorted_milestones(item) == [early, late]
+    assert item.milestones == [late, early]
+
+
+@pytest.mark.parametrize(
+    ("states", "expected"),
+    [([], False), ([False], False), ([True, False], False), ([True, True], True)],
+)
+def test_all_milestones_done(states, expected):
+    item = project("가", *[milestone(at(11, 1 + i), done=done) for i, done in enumerate(states)])
+
+    assert all_milestones_done(item) is expected
+
+
+def test_set_milestone_done_records_and_clears_time():
+    target = milestone(at(11, 20))
+
+    set_milestone_done(target, True, NOW)
+    assert (target.done, target.done_at) == (True, NOW)
+
+    set_milestone_done(target, False, NOW)
+    assert (target.done, target.done_at) == (False, None)
+
+
+def test_complete_current_milestone_moves_to_next_and_stops_at_end():
+    first = milestone(at(11, 10), "처음")
+    second = milestone(at(11, 20), "다음")
+    item = project("가", second, first)
+
+    assert complete_current_milestone(item, NOW) is True
+    assert first.done is True
+    assert current_milestone(item) is second
+
+    assert complete_current_milestone(item, NOW) is True
+    assert complete_current_milestone(item, NOW) is False
+
+
+def test_progress_is_none_without_milestones():
+    assert project_progress(project("가"), NOW) is None
+
+
+def test_steps_progress_counts_done_milestones():
+    item = project(
+        "가", milestone(at(10, 1), done=True), milestone(at(11, 10)), milestone(at(11, 20))
+    )
+
+    progress = project_progress(item, NOW)
+
+    assert progress.fraction == pytest.approx(1 / 3)
+    assert progress.text == "1/3"
+
+
+@pytest.mark.parametrize(
+    ("now", "fraction", "text"),
+    [
+        pytest.param(at(10, 1, 0, 0), 0.0, "0%", id="before-start-is-clipped"),
+        pytest.param(at(11, 1, 0, 0), 0.0, "0%", id="at-start"),
+        pytest.param(at(11, 6, 0, 0), 0.5, "50%", id="halfway"),
+        pytest.param(at(11, 11, 0, 0), 1.0, "100%", id="at-final-due"),
+        pytest.param(at(12, 1, 0, 0), 1.0, "100%", id="after-final-due-is-clipped"),
+    ],
+)
+def test_time_progress_is_elapsed_ratio(now, fraction, text):
+    item = project(
+        "가",
+        milestone(at(11, 3, 0, 0)),
+        milestone(at(11, 11, 0, 0)),
+        progress_mode=ProgressMode.TIME,
+        created_at=at(11, 1, 0, 0),
+    )
+
+    progress = project_progress(item, now)
+
+    assert progress.fraction == pytest.approx(fraction)
+    assert progress.text == text
+
+
+def test_time_progress_starts_at_first_due_when_created_later():
+    item = project(
+        "가",
+        milestone(at(11, 1, 0, 0)),
+        milestone(at(11, 11, 0, 0)),
+        progress_mode=ProgressMode.TIME,
+        created_at=at(11, 5, 0, 0),
+    )
+
+    assert project_progress(item, at(11, 6, 0, 0)).fraction == pytest.approx(0.5)
+
+
+def test_time_progress_with_zero_length_span_is_full():
+    due = at(11, 1, 0, 0)
+    item = project("가", milestone(due), progress_mode=ProgressMode.TIME, created_at=at(11, 5))
+
+    assert project_progress(item, due).fraction == 1.0
+
+
+@pytest.mark.parametrize(
+    ("due", "expected"),
+    [
+        pytest.param(at(11, 6, 17, 0), "11월 6일 (금) 17:00", id="friday"),
+        pytest.param(at(11, 8, 9, 5), "11월 8일 (일) 09:05", id="sunday"),
+        pytest.param(
+            datetime(2027, 1, 4, 23, 59, tzinfo=KST), "2027년 1월 4일 (월) 23:59", id="next-year"
+        ),
+    ],
+)
+def test_format_due(due, expected):
+    assert format_due(due, NOW) == expected
+
+
+def test_format_due_uses_local_offset():
+    assert format_due(datetime(2026, 11, 6, 8, 0, tzinfo=UTC), NOW) == "11월 6일 (금) 17:00"
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [(1500, "1일 1시간"), (1440, "1일"), (4320, "3일"), (4321, "3일"), (4380, "3일 1시간")],
+)
+def test_remaining_text_for_days(minutes, expected):
+    assert remaining_text(timedelta(minutes=minutes)) == expected
+
+
+def test_pin_and_mode_and_archive():
+    item = project("가")
+
+    set_pinned(item, True)
+    set_progress_mode(item, ProgressMode.TIME)
+    archive_project(item)
+
+    assert item.pinned is True
+    assert item.progress_mode is ProgressMode.TIME
+    assert item.status is ProjectStatus.ARCHIVED
+    assert sorted_active_projects([item]) == []
 
 
 def test_resources_grouped_by_type_in_fixed_order_with_empty_types_left_out():
@@ -359,17 +519,6 @@ def test_delete_unknown_project_changes_nothing():
     delete_project(data, "없음")
 
     assert data.projects == [keep]
-
-
-def test_edit_target_is_latest_when_all_done():
-    first = milestone(at(10, 1), done=True)
-    last = milestone(at(10, 20), done=True)
-
-    assert edit_target_milestone(project("가", last, first)) is last
-
-
-def test_edit_target_is_none_without_milestones():
-    assert edit_target_milestone(project("가")) is None
 
 
 def test_update_settings_changes_only_given_fields():

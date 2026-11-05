@@ -15,6 +15,7 @@ from dday_alarm.models import (
     AppData,
     Milestone,
     MilestoneKind,
+    ProgressMode,
     Project,
     ProjectStatus,
     Resource,
@@ -41,13 +42,22 @@ class Urgency(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class MilestoneInput:
+    """추가/수정 창의 단계 한 줄. id가 있으면 기존 마일스톤을 고친다."""
+
+    title: str
+    due: datetime
+    kind: MilestoneKind = MilestoneKind.GOAL
+    id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectInput:
     """프로젝트 추가/수정 창에서 받은 값."""
 
     name: str
     color: str
-    milestone_title: str = DEFAULT_MILESTONE_TITLE
-    due: datetime | None = None
+    milestones: tuple[MilestoneInput, ...] = ()
     resources: tuple[Resource, ...] | None = None  # None이면 기존 연결을 그대로 둔다.
 
 
@@ -61,14 +71,23 @@ class DdayInfo:
     urgency: Urgency
 
 
+@dataclass(frozen=True, slots=True)
+class Progress:
+    fraction: float  # 0~1
+    text: str
+
+
 def days_until(due: datetime, now: datetime) -> int:
     """달력 날짜 차이. 시각 차이가 아니므로 내일 00:00은 1분 뒤여도 1이다."""
     return (due.astimezone(now.tzinfo).date() - now.date()).days
 
 
-def _remaining_text(remaining: timedelta) -> str:
+def remaining_text(remaining: timedelta) -> str:
     # 올림해서 마감 전에 "0분"이 나오지 않게 한다.
     hours, minutes = divmod(ceil(remaining.total_seconds() / 60), 60)
+    if hours >= 24:
+        days, left_hours = divmod(hours, 24)
+        return f"{days}일 {left_hours}시간" if left_hours else f"{days}일"
     if hours and minutes:
         return f"{hours}시간 {minutes}분"
     if hours:
@@ -86,7 +105,7 @@ def dday_label(due: datetime, now: datetime, show_minutes: bool = False) -> str:
     if due <= now:
         return "D-DAY"
     if show_minutes:
-        return f"D-DAY {_remaining_text(due - now)}"
+        return f"D-DAY {remaining_text(due - now)}"
     return f"D-DAY {due.astimezone(now.tzinfo):%H:%M}"
 
 
@@ -147,12 +166,61 @@ def find_project(data: AppData, project_id: str) -> Project | None:
     return next((project for project in data.projects if project.id == project_id), None)
 
 
-def edit_target_milestone(project: Project) -> Milestone | None:
-    """수정 창이 다루는 마일스톤. 현재 마일스톤, 모두 완료했으면 가장 늦은 마일스톤."""
-    current = current_milestone(project)
-    if current is not None:
-        return current
-    return max(project.milestones, key=lambda milestone: milestone.due, default=None)
+def sorted_milestones(project: Project) -> list[Milestone]:
+    return sorted(project.milestones, key=lambda milestone: milestone.due)
+
+
+def all_milestones_done(project: Project) -> bool:
+    return bool(project.milestones) and all(milestone.done for milestone in project.milestones)
+
+
+def set_milestone_done(milestone: Milestone, done: bool, now: datetime) -> None:
+    milestone.done = done
+    milestone.done_at = now if done else None
+
+
+def complete_current_milestone(project: Project, now: datetime) -> bool:
+    """현재 마일스톤을 완료한다. 남은 단계가 없으면 False."""
+    milestone = current_milestone(project)
+    if milestone is None:
+        return False
+    set_milestone_done(milestone, True, now)
+    return True
+
+
+def project_progress(project: Project, now: datetime) -> Progress | None:
+    """마일스톤이 없으면 None. 방식은 project.progress_mode를 따른다 (SPEC §4)."""
+    milestones = sorted_milestones(project)
+    if not milestones:
+        return None
+    if project.progress_mode is ProgressMode.STEPS:
+        done = sum(milestone.done for milestone in milestones)
+        return Progress(done / len(milestones), f"{done}/{len(milestones)}")
+    start = min(milestones[0].due, project.created_at)
+    total = (milestones[-1].due - start).total_seconds()
+    fraction = 1.0 if total <= 0 else (now - start).total_seconds() / total
+    fraction = min(1.0, max(0.0, fraction))
+    return Progress(fraction, f"{round(fraction * 100)}%")
+
+
+def format_due(due: datetime, now: datetime) -> str:
+    """예: 11월 6일 (금) 17:00. 올해가 아니면 연도를 붙인다."""
+    local = due.astimezone(now.tzinfo)
+    year = f"{local.year}년 " if local.year != now.year else ""
+    weekday = "월화수목금토일"[local.weekday()]
+    return f"{year}{local.month}월 {local.day}일 ({weekday}) {local:%H:%M}"
+
+
+def set_pinned(project: Project, pinned: bool) -> None:
+    project.pinned = pinned
+
+
+def set_progress_mode(project: Project, mode: ProgressMode) -> None:
+    project.progress_mode = mode
+
+
+def archive_project(project: Project) -> None:
+    project.status = ProjectStatus.ARCHIVED
 
 
 def _clean_name(name: str) -> str:
@@ -164,8 +232,7 @@ def _clean_name(name: str) -> str:
 
 def add_project(data: AppData, values: ProjectInput) -> Project:
     project = Project(name=_clean_name(values.name), color=values.color)
-    if values.due is not None:
-        project.milestones.append(_new_milestone(values))
+    _apply_milestones(project, values.milestones)
     if values.resources is not None:
         project.resources = list(values.resources)
     data.projects.append(project)
@@ -173,20 +240,31 @@ def add_project(data: AppData, values: ProjectInput) -> Project:
 
 
 def update_project(project: Project, values: ProjectInput) -> None:
-    """마일스톤 하나만 고친다. 다른 마일스톤과 알 수 없는 필드는 그대로 둔다."""
+    """입력에 없는 마일스톤은 지운다. 남은 마일스톤의 완료 상태와 알 수 없는 필드는 유지한다."""
     project.name = _clean_name(values.name)
     project.color = values.color
     if values.resources is not None:
         project.resources = list(values.resources)
-    target = edit_target_milestone(project)
-    if values.due is None:
-        if target is not None:
-            project.milestones.remove(target)
-    elif target is None:
-        project.milestones.append(_new_milestone(values))
-    else:
-        target.title = _milestone_title(values)
-        target.due = values.due
+    _apply_milestones(project, values.milestones)
+
+
+def _apply_milestones(project: Project, inputs: Iterable[MilestoneInput]) -> None:
+    existing = {milestone.id: milestone for milestone in project.milestones}
+    result = []
+    for values in inputs:
+        title = values.title.strip() or DEFAULT_MILESTONE_TITLE
+        milestone = existing.get(values.id)
+        if milestone is None:
+            result.append(Milestone(kind=values.kind, title=title, due=values.due))
+            continue
+        # 마감을 옮기면 새 일정이므로 알림을 다시 받는다.
+        if milestone.due != values.due:
+            milestone.notified_hours = []
+        milestone.kind = values.kind
+        milestone.title = title
+        milestone.due = values.due
+        result.append(milestone)
+    project.milestones = sorted(result, key=lambda milestone: milestone.due)
 
 
 def resources_by_type(project: Project) -> dict[ResourceType, list[Resource]]:
@@ -243,11 +321,3 @@ def complete_project(project: Project, now: datetime) -> None:
 
 def delete_project(data: AppData, project_id: str) -> None:
     data.projects = [project for project in data.projects if project.id != project_id]
-
-
-def _milestone_title(values: ProjectInput) -> str:
-    return values.milestone_title.strip() or DEFAULT_MILESTONE_TITLE
-
-
-def _new_milestone(values: ProjectInput) -> Milestone:
-    return Milestone(kind=MilestoneKind.GOAL, title=_milestone_title(values), due=values.due)

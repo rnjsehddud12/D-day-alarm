@@ -413,15 +413,74 @@ def test_v1_file_without_settings_gets_defaults():
     assert storage.load().data.settings == Settings()
 
 
-def test_v1_file_upgrades_to_v2_on_next_save():
+def test_v1_file_upgrades_to_current_on_next_save():
     write_data_file(json.dumps(minimal_file()))
 
     storage.save(storage.load().data)
 
     saved = json.loads(storage.data_path().read_text(encoding="utf-8"))
-    assert saved["schema_version"] == 2
+    assert saved["schema_version"] == storage.SCHEMA_VERSION
     assert saved["settings"]["always_on_top"] is True
     assert saved["settings"]["dday_show_minutes"] is False
+
+
+def test_v2_file_gains_empty_notification_record():
+    raw = {
+        "schema_version": 2,
+        "projects": [
+            {
+                "id": "p1",
+                "name": "가",
+                "color": "#000000",
+                "created_at": "2026-11-04T14:20:00+09:00",
+                "milestones": [
+                    {
+                        "id": "m1",
+                        "kind": "goal",
+                        "title": "제출",
+                        "due": "2026-11-20T17:00:00+09:00",
+                    }
+                ],
+            }
+        ],
+    }
+    write_data_file(json.dumps(raw))
+
+    result = storage.load()
+
+    assert result.corrupt_backup is None
+    assert result.data.projects[0].milestones[0].notified_hours == []
+
+
+def test_notification_record_round_trips():
+    milestone = Milestone(title="제출", due=datetime(2026, 11, 20, 17, 0, tzinfo=KST))
+    milestone.notified_hours = [72, 24]
+    storage.save(AppData(projects=[Project(name="가", color="#000000", milestones=[milestone])]))
+
+    assert storage.load().data.projects[0].milestones[0].notified_hours == [72, 24]
+
+
+@pytest.mark.parametrize("value", ["72", ["a"], [True], None])
+def test_bad_notification_record_is_corrupt(value):
+    milestone = {
+        "id": "m1",
+        "kind": "goal",
+        "title": "제출",
+        "due": "2026-11-20T17:00:00+09:00",
+        "notified_hours": value,
+    }
+    write_data_file(json.dumps(minimal_file(milestones=[milestone])))
+
+    assert storage.load().corrupt_backup is not None
+
+
+@pytest.mark.parametrize(
+    "projects", [{}, [1], [{"milestones": {}}], [{"milestones": [1]}]], ids=str
+)
+def test_malformed_v2_file_fails_cleanly_in_migration(projects):
+    write_data_file(json.dumps({"schema_version": 2, "projects": projects}))
+
+    assert storage.load().corrupt_backup is not None
 
 
 def test_display_settings_round_trip():
