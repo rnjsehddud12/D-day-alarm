@@ -2,8 +2,8 @@ import logging
 import os
 import subprocess
 import sys
+import webbrowser
 from datetime import datetime, timedelta, timezone
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import pytest
@@ -12,12 +12,13 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QMessageBox, QSystemTrayIcon
 
 from dday_alarm import app as app_module
-from dday_alarm import storage, winapi
+from dday_alarm import launcher, storage, winapi
 from dday_alarm.app import (
     LOG_FILE_NAME,
     LOG_MAX_BYTES,
     REFRESH_INTERVAL_MS,
     AppController,
+    BoundedFileHandler,
     SingleInstance,
     configure_logging,
     instance_lock_path,
@@ -27,7 +28,15 @@ from dday_alarm.app import (
     tray_tooltip,
 )
 from dday_alarm.logic import find_project
-from dday_alarm.models import AppData, Milestone, Project, ProjectStatus, Settings
+from dday_alarm.models import (
+    AppData,
+    Milestone,
+    Project,
+    ProjectStatus,
+    Resource,
+    ResourceType,
+    Settings,
+)
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import overlay_rows
 
@@ -226,6 +235,192 @@ def test_row_right_click_opens_real_menu_with_edit_complete_delete(qapp, control
     controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
 
     assert shown == [[theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE]]
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """실제 창이 열리지 않도록 launcher의 시스템 호출만 기록한다."""
+    calls = []
+    monkeypatch.setattr(launcher.os, "startfile", calls.append)
+    monkeypatch.setattr(webbrowser, "open", lambda url: calls.append(url) or True)
+    return calls
+
+
+@pytest.fixture
+def notices(monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        app_module.QToolTip,
+        "showText",
+        lambda _position, text, _widget=None: shown.append(text),
+    )
+    return shown
+
+
+@pytest.fixture
+def resource_controller(qapp, tmp_path):
+    existing_a = tmp_path / "이력서.pdf"
+    existing_b = tmp_path / "자소서.pdf"
+    existing_a.touch()
+    existing_b.touch()
+    project = project_due_in("캡스톤", 2)
+    project.resources = [
+        Resource(type=ResourceType.FOLDER, label="폴더", target=str(tmp_path)),
+        Resource(type=ResourceType.FILE, label="이력서", target=str(existing_a)),
+        Resource(type=ResourceType.FILE, label="자소서", target=str(existing_b)),
+        Resource(type=ResourceType.FILE, label="지운 파일", target=str(tmp_path / "없음.pdf")),
+        Resource(type=ResourceType.URL, label="공고", target="https://example.com"),
+    ]
+    app_controller = AppController(AppData(projects=[project]))
+    app_controller.refresh()
+    yield app_controller
+    app_controller.refresh_timer.stop()
+    app_controller.tray.hide()
+    app_controller.overlay.deleteLater()
+
+
+def test_single_folder_opens_immediately(resource_controller, opened, tmp_path):
+    project = resource_controller._data.projects[0]
+
+    resource_controller.open_resources(project.id, "folder", QPoint(1, 2))
+
+    assert opened == [str(tmp_path)]
+
+
+def test_single_link_opens_in_browser(resource_controller, opened):
+    project = resource_controller._data.projects[0]
+
+    resource_controller.open_resources(project.id, "url", QPoint(1, 2))
+
+    assert opened == ["https://example.com"]
+
+
+def chooser_items(qapp) -> list:
+    return [action for action in qapp.activePopupWidget().actions() if not action.isSeparator()]
+
+
+def test_several_of_same_type_opens_chooser_and_only_picked_one_opens(
+    qapp, resource_controller, opened, tmp_path
+):
+    project = resource_controller._data.projects[0]
+
+    def act() -> None:
+        next(item for item in chooser_items(qapp) if item.text() == "자소서").trigger()
+        qapp.activePopupWidget().close()
+
+    QTimer.singleShot(0, act)
+    resource_controller.open_resources(project.id, "file", QPoint(1, 2))
+
+    assert opened == [str(tmp_path / "자소서.pdf")]
+
+
+def test_chooser_lists_title_and_marks_missing_path(qapp, resource_controller, opened, tmp_path):
+    project = resource_controller._data.projects[0]
+    seen = {}
+
+    def act() -> None:
+        items = chooser_items(qapp)
+        seen["title"] = items[0].text()
+        seen["title_enabled"] = items[0].isEnabled()
+        seen["items"] = [(item.text(), item.isEnabled(), item.toolTip()) for item in items[1:]]
+        qapp.activePopupWidget().close()
+
+    QTimer.singleShot(0, act)
+    resource_controller.open_resources(project.id, "file", QPoint(1, 2))
+
+    assert "열 파일 선택" in seen["title"]
+    assert "캡스톤" in seen["title"]
+    assert seen["title_enabled"] is False
+    assert seen["items"] == [
+        ("이력서", True, str(tmp_path / "이력서.pdf")),
+        ("자소서", True, str(tmp_path / "자소서.pdf")),
+        (f"지운 파일\t{theme.TEXT_PATH_MISSING}", False, str(tmp_path / "없음.pdf")),
+    ]
+    assert opened == []
+
+
+def test_closing_chooser_opens_nothing(qapp, resource_controller, opened):
+    project = resource_controller._data.projects[0]
+
+    QTimer.singleShot(0, lambda: qapp.activePopupWidget().close())
+    resource_controller.open_resources(project.id, "file", QPoint(1, 2))
+
+    assert opened == []
+
+
+def test_missing_single_path_shows_notice_without_opening(qapp, opened, notices, tmp_path):
+    project = project_due_in("가", 1)
+    missing = str(tmp_path / "없는 폴더")
+    project.resources = [Resource(type=ResourceType.FOLDER, label="폴더", target=missing)]
+    controller = AppController(AppData(projects=[project]))
+
+    controller.open_resources(project.id, "folder", QPoint(1, 2))
+
+    assert opened == []
+    assert notices == [f"{theme.TEXT_PATH_MISSING}\n{missing}"]
+    controller.overlay.deleteLater()
+
+
+def test_open_failure_shows_notice_and_keeps_running(
+    resource_controller, notices, monkeypatch, tmp_path
+):
+    def fail(_path):
+        raise OSError("연결된 프로그램 없음")
+
+    monkeypatch.setattr(launcher.os, "startfile", fail)
+    project = resource_controller._data.projects[0]
+
+    resource_controller.open_resources(project.id, "folder", QPoint(1, 2))
+
+    assert notices == [f"{theme.TEXT_OPEN_FAILED}\n{tmp_path}"]
+
+
+def test_unknown_project_or_type_without_resources_does_nothing(qapp, opened, notices):
+    project = project_due_in("가", 1)
+    controller = AppController(AppData(projects=[project]))
+
+    controller.open_resources("없는 id", "folder", QPoint(1, 2))
+    controller.open_resources(project.id, "folder", QPoint(1, 2))
+
+    assert opened == []
+    assert notices == []
+    controller.overlay.deleteLater()
+
+
+def test_clicking_widget_icon_reaches_open(resource_controller, opened, tmp_path):
+    project = resource_controller._data.projects[0]
+
+    resource_controller.overlay.resource_icon_clicked.emit(project.id, "folder", QPoint(1, 2))
+
+    assert opened == [str(tmp_path)]
+
+
+def test_refresh_does_not_touch_disk_for_resources(resource_controller, monkeypatch):
+    def fail(_resource):
+        raise AssertionError("주기적 갱신에서 경로를 확인하면 네트워크 드라이브에서 멈춘다")
+
+    monkeypatch.setattr(launcher, "resource_exists", fail)
+
+    resource_controller.refresh()
+
+
+def test_resources_added_in_dialog_appear_on_widget_and_survive_restart(
+    qapp, controller, monkeypatch
+):
+    project_id = controller._data.projects[0].id
+
+    def act() -> None:
+        dialog = controller._project_dialog
+        dialog.link_edit.setText("example.com")
+        dialog.save_button.click()
+
+    QTimer.singleShot(0, act)
+    controller.open_edit_project(project_id)
+
+    assert [icon.resource_type for icon in controller.overlay._rows[0].icons] == [ResourceType.URL]
+    [saved] = storage.load().data.projects[0].resources
+    assert saved.target == "https://example.com"
+    assert saved.label == "example.com"
 
 
 def choose_in_row_menu(qapp, controller, project_id: str, text: str, then=None) -> None:
@@ -522,12 +717,45 @@ def test_configure_logging_writes_to_bounded_file_without_console(monkeypatch):
     try:
         logging.getLogger("dday_alarm").info("로그 확인")
         handler.flush()
-        assert isinstance(handler, RotatingFileHandler)
-        assert handler.maxBytes == LOG_MAX_BYTES
+        assert isinstance(handler, BoundedFileHandler)
         log_path = storage.data_dir() / LOG_FILE_NAME
         assert "로그 확인" in log_path.read_text(encoding="utf-8")
     finally:
         handler.close()
+
+
+def write_log_lines(path: Path, count: int) -> None:
+    handler = BoundedFileHandler(path, encoding="utf-8")
+    line = "가" * 1000
+    try:
+        for _ in range(count):
+            handler.emit(logging.makeLogRecord({"msg": line, "levelno": logging.INFO}))
+    finally:
+        handler.close()
+
+
+def test_log_file_stays_bounded_and_keeps_one_previous_file(tmp_path):
+    path = tmp_path / "app.log"
+    # 한 줄이 약 3KB이므로 제한의 네 배 넘게 쓴다.
+    write_log_lines(path, 4 * LOG_MAX_BYTES // 3000)
+
+    assert path.stat().st_size <= LOG_MAX_BYTES + 3100
+    previous = tmp_path / "app.log.1"
+    assert previous.stat().st_size <= LOG_MAX_BYTES + 3100
+    assert {item.name for item in tmp_path.iterdir()} == {"app.log", "app.log.1"}
+
+
+def test_log_keeps_working_when_previous_file_cannot_be_replaced(tmp_path, monkeypatch):
+    path = tmp_path / "app.log"
+
+    def fail_replace(_src, _dst):
+        raise PermissionError("다른 프로그램이 파일을 사용 중")
+
+    monkeypatch.setattr(app_module.os, "replace", fail_replace)
+
+    write_log_lines(path, 2 * LOG_MAX_BYTES // 3000)
+
+    assert path.stat().st_size > LOG_MAX_BYTES
 
 
 def test_uncaught_exception_is_written_to_log(caplog):

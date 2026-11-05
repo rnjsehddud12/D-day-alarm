@@ -3,12 +3,16 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from PySide6.QtCore import QDate, Qt, QTime
 from PySide6.QtGui import QColor, QInputMethodEvent
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton
 
 from dday_alarm.logic import DEFAULT_MILESTONE_TITLE
-from dday_alarm.models import Milestone, Project
+from dday_alarm.models import Milestone, Project, Resource, ResourceType
 from dday_alarm.ui import theme
-from dday_alarm.ui.project_dialog import ProjectDialog
+from dday_alarm.ui.project_dialog import (
+    MAX_VISIBLE_RESOURCE_ROWS,
+    RESOURCE_ROW_HEIGHT,
+    ProjectDialog,
+)
 
 KST = timezone(timedelta(hours=9))
 DUE = datetime(2026, 11, 20, 17, 30, tzinfo=KST)
@@ -93,6 +97,188 @@ def test_unchecked_due_box_looks_empty_not_filled_with_accent(make_dialog):
     center = image.pixelColor(8, image.height() // 2)
 
     assert center == QColor(theme.CHECKBOX_OFF_BACKGROUND)
+
+
+def test_new_project_has_no_resources(make_dialog):
+    assert make_dialog().values().resources == ()
+
+
+def test_pick_folder_adds_resource_with_native_path_and_default_label(
+    qtbot, make_dialog, monkeypatch
+):
+    dialog = make_dialog()
+    monkeypatch.setattr(dialog, "_choose_folder", lambda: "C:/Users/나/자소서")
+
+    qtbot.mouseClick(dialog.pick_folder_button, Qt.MouseButton.LeftButton)
+
+    [resource] = dialog.values().resources
+    assert resource.type is ResourceType.FOLDER
+    assert resource.target == r"C:\Users\나\자소서"
+    assert resource.label == "자소서"
+
+
+def test_pick_file_adds_resource(qtbot, make_dialog, monkeypatch):
+    dialog = make_dialog()
+    monkeypatch.setattr(dialog, "_choose_file", lambda: "C:/a/이력서.pdf")
+
+    qtbot.mouseClick(dialog.pick_file_button, Qt.MouseButton.LeftButton)
+
+    [resource] = dialog.values().resources
+    assert resource.type is ResourceType.FILE
+    assert resource.label == "이력서.pdf"
+
+
+def test_cancelled_picker_adds_nothing(qtbot, make_dialog, monkeypatch):
+    dialog = make_dialog()
+    monkeypatch.setattr(dialog, "_choose_folder", lambda: "")
+    monkeypatch.setattr(dialog, "_choose_file", lambda: "")
+
+    qtbot.mouseClick(dialog.pick_folder_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.pick_file_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.values().resources == ()
+
+
+def test_same_target_is_added_once(qtbot, make_dialog, monkeypatch):
+    dialog = make_dialog()
+    monkeypatch.setattr(dialog, "_choose_folder", lambda: "C:/a")
+
+    qtbot.mouseClick(dialog.pick_folder_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog.pick_folder_button, Qt.MouseButton.LeftButton)
+
+    assert len(dialog.values().resources) == 1
+
+
+def test_add_link_normalizes_and_clears_field(qtbot, make_dialog):
+    dialog = make_dialog()
+    dialog.link_edit.setText("example.com/공고")
+
+    qtbot.mouseClick(dialog.add_link_button, Qt.MouseButton.LeftButton)
+
+    [resource] = dialog.values().resources
+    assert resource.type is ResourceType.URL
+    assert resource.target == "https://example.com/공고"
+    assert resource.label == "example.com"
+    assert dialog.link_edit.text() == ""
+
+
+def test_invalid_link_shows_error_and_adds_nothing(qtbot, make_dialog):
+    dialog = make_dialog()
+    dialog.show()
+    dialog.link_edit.setText("javascript:alert(1)")
+
+    qtbot.mouseClick(dialog.add_link_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.values().resources == ()
+    assert dialog.link_error_label.text() == theme.TEXT_LINK_INVALID
+    assert not dialog.link_error_label.isHidden()
+
+    event = QInputMethodEvent()
+    event.setCommitString("가")
+    QApplication.sendEvent(dialog.link_edit, event)
+    assert dialog.link_error_label.isHidden()
+
+
+def test_saving_with_pending_link_adds_it(qtbot, make_dialog):
+    dialog = make_dialog()
+    dialog.show()
+    dialog.name_edit.setText("가")
+    dialog.link_edit.setText("https://example.com")
+
+    qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert [item.target for item in dialog.values().resources] == ["https://example.com"]
+
+
+def test_saving_with_invalid_pending_link_stays_open(qtbot, make_dialog):
+    dialog = make_dialog()
+    dialog.show()
+    dialog.name_edit.setText("가")
+    dialog.link_edit.setText("두 단어")
+
+    qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.isVisible()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    assert not dialog.link_error_label.isHidden()
+
+
+def editing_with_resources(make_dialog, *resources: Resource) -> tuple[ProjectDialog, Project]:
+    project = project_with()
+    project.resources = list(resources)
+    return make_dialog(project), project
+
+
+def resource_row_widgets(dialog: ProjectDialog, index: int) -> tuple[QLineEdit, QPushButton]:
+    row = dialog._resource_rows.itemAt(index).widget()
+    return row.findChild(QLineEdit), row.findChild(QPushButton)
+
+
+def test_edit_prefills_resources_keeping_id_and_unknown_fields(make_dialog):
+    resource = Resource(type=ResourceType.URL, label="공고", target="https://a", extra={"x": 1})
+
+    dialog, _ = editing_with_resources(make_dialog, resource)
+
+    assert dialog.values().resources == (resource,)
+    label, _ = resource_row_widgets(dialog, 0)
+    assert label.text() == "공고"
+    assert label.toolTip() == "https://a"
+
+
+def test_renaming_resource_label_does_not_touch_original_until_saved(qtbot, make_dialog):
+    resource = Resource(type=ResourceType.URL, label="공고", target="https://a")
+    dialog, project = editing_with_resources(make_dialog, resource)
+    label, _ = resource_row_widgets(dialog, 0)
+
+    label.clear()
+    qtbot.keyClicks(label, "new")
+
+    assert dialog.values().resources[0].label == "new"
+    assert dialog.values().resources[0].id == resource.id
+    assert project.resources[0].label == "공고"
+
+
+def test_blank_resource_label_falls_back_to_default(make_dialog):
+    resource = Resource(type=ResourceType.URL, label="공고", target="https://a.com/b")
+    dialog, _ = editing_with_resources(make_dialog, resource)
+
+    dialog._set_resource_label(resource.id, "   ")
+
+    assert dialog.values().resources[0].label == "a.com"
+
+
+def test_remove_button_removes_only_that_resource(qtbot, make_dialog):
+    first = Resource(type=ResourceType.URL, label="가", target="https://a")
+    second = Resource(type=ResourceType.URL, label="나", target="https://b")
+    dialog, project = editing_with_resources(make_dialog, first, second)
+    _, remove = resource_row_widgets(dialog, 0)
+
+    qtbot.mouseClick(remove, Qt.MouseButton.LeftButton)
+
+    assert dialog.values().resources == (second,)
+    assert project.resources == [first, second]
+
+
+def test_remove_button_has_accessible_name(make_dialog):
+    resource = Resource(type=ResourceType.URL, label="가", target="https://a")
+    dialog, _ = editing_with_resources(make_dialog, resource)
+    _, remove = resource_row_widgets(dialog, 0)
+
+    assert remove.accessibleName() == theme.TEXT_RESOURCE_REMOVE
+
+
+def test_resource_list_is_hidden_when_empty_and_height_is_capped(make_dialog):
+    dialog = make_dialog()
+    dialog.show()
+    assert not dialog._resource_scroll.isVisible()
+
+    for index in range(MAX_VISIBLE_RESOURCE_ROWS + 3):
+        dialog._add_resource(ResourceType.URL, f"https://a{index}.com")
+
+    assert dialog._resource_scroll.isVisible()
+    assert dialog._resource_scroll.height() == MAX_VISIBLE_RESOURCE_ROWS * RESOURCE_ROW_HEIGHT
+    assert len(dialog.values().resources) == MAX_VISIBLE_RESOURCE_ROWS + 3
 
 
 def test_color_swatch_selection_is_exclusive(qtbot, make_dialog):

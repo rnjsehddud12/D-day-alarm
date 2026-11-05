@@ -14,16 +14,29 @@ from dday_alarm.logic import (
     days_until,
     dday_info,
     dday_label,
+    default_resource_label,
     delete_project,
     due_from_local,
     edit_target_milestone,
     find_project,
+    new_resource,
+    normalize_url,
+    resources_by_type,
     sorted_active_projects,
     update_project,
     update_settings,
     urgency_for_days,
 )
-from dday_alarm.models import AppData, Milestone, MilestoneKind, Project, ProjectStatus, Settings
+from dday_alarm.models import (
+    AppData,
+    Milestone,
+    MilestoneKind,
+    Project,
+    ProjectStatus,
+    Resource,
+    ResourceType,
+    Settings,
+)
 
 KST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 11, 4, 14, 20, tzinfo=KST)
@@ -231,6 +244,90 @@ def test_update_project_edits_only_current_milestone():
     assert current.due == at(11, 15)
     assert (done.title, done.due) == ("끝남", at(10, 1))
     assert (later.title, later.due) == ("나중", at(12, 1))
+
+
+def test_resources_grouped_by_type_in_fixed_order_with_empty_types_left_out():
+    link = Resource(type=ResourceType.URL, target="https://a")
+    first = Resource(type=ResourceType.FILE, target="a.txt")
+    second = Resource(type=ResourceType.FILE, target="b.txt")
+    item = project("가")
+    item.resources = [link, first, second]
+
+    groups = resources_by_type(item)
+
+    assert list(groups) == [ResourceType.FILE, ResourceType.URL]
+    assert groups[ResourceType.FILE] == [first, second]
+    assert groups[ResourceType.URL] == [link]
+
+
+def test_project_without_resources_has_no_groups():
+    assert resources_by_type(project("가")) == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://example.com/a?b=1", "https://example.com/a?b=1"),
+        ("http://example.com", "http://example.com"),
+        ("HTTPS://example.com", "HTTPS://example.com"),
+        ("  https://example.com  ", "https://example.com"),
+        ("example.com", "https://example.com"),
+        ("example.com/채용", "https://example.com/채용"),
+        ("localhost:3000", "https://localhost:3000"),
+        ("", None),
+        ("   ", None),
+        ("두 단어", None),
+        ("https://", None),
+        ("file:///C:/a.txt", None),
+        ("ftp://example.com", None),
+        ("javascript:alert(1)", None),
+        ("mailto:a@b.com", None),
+        ("a@b.com", None),
+        ("https://good.com@evil.com/", None),
+        ("https://example.com:포트", None),
+    ],
+)
+def test_normalize_url(text, expected):
+    assert normalize_url(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "target", "expected"),
+    [
+        (ResourceType.FOLDER, r"C:\Users\나\자소서", "자소서"),
+        (ResourceType.FOLDER, "C:\\", "C:\\"),
+        (ResourceType.FILE, r"C:\Users\나\이력서.pdf", "이력서.pdf"),
+        (ResourceType.FILE, r"\\서버\공유\a.txt", "a.txt"),
+        (ResourceType.URL, "https://www.example.com/a/b", "www.example.com"),
+    ],
+)
+def test_default_resource_label(resource_type, target, expected):
+    assert default_resource_label(resource_type, target) == expected
+
+
+def test_new_resource_keeps_given_label_or_uses_default():
+    assert new_resource(ResourceType.FILE, r"C:\a.txt").label == "a.txt"
+    assert new_resource(ResourceType.FILE, r"C:\a.txt", "  이력서 ").label == "이력서"
+
+
+def test_add_project_stores_resources():
+    resource = new_resource(ResourceType.URL, "https://a.com")
+
+    created = add_project(AppData(), ProjectInput("가", "#000000", resources=(resource,)))
+
+    assert created.resources == [resource]
+
+
+def test_update_project_replaces_resources_only_when_given():
+    resource = new_resource(ResourceType.URL, "https://a.com")
+    item = project("가")
+    item.resources = [resource]
+
+    update_project(item, ProjectInput("가", "#000000"))
+    assert item.resources == [resource]
+
+    update_project(item, ProjectInput("가", "#000000", resources=()))
+    assert item.resources == []
 
 
 def test_complete_project_sets_status_and_time_and_keeps_everything_else():

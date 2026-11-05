@@ -1,6 +1,5 @@
 """데이터 모델과 dict 변환. 스키마는 docs/SPEC.md §3 참고. Qt를 import하지 않는다."""
 
-import uuid
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
 from enum import Enum, StrEnum
@@ -43,6 +42,9 @@ class DisplayMode(StrEnum):
 
 
 def new_id() -> str:
+    # 새 항목을 만들 때만 필요하므로 그때 불러온다 (SPEC §10).
+    import uuid
+
     return uuid.uuid4().hex
 
 

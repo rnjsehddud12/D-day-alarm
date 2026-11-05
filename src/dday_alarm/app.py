@@ -1,20 +1,27 @@
 """앱 골격: QApplication, 단일 인스턴스, 위젯과 트레이 아이콘, 갱신 타이머."""
 
-import hashlib
 import logging
+import os
 import signal
 import sys
+import zlib
 from datetime import datetime
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
 from PySide6.QtCore import QDir, QLockFile, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMenu,
+    QMessageBox,
+    QSystemTrayIcon,
+    QToolTip,
+)
 
-from dday_alarm import __version__, storage, winapi
+from dday_alarm import __version__, launcher, storage, winapi
 from dday_alarm.logic import (
     ProjectInput,
     add_project,
@@ -22,11 +29,12 @@ from dday_alarm.logic import (
     dday_info,
     delete_project,
     find_project,
+    resources_by_type,
     sorted_active_projects,
     update_project,
     update_settings,
 )
-from dday_alarm.models import AppData, Project, now_local
+from dday_alarm.models import AppData, Project, Resource, ResourceType, now_local
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
@@ -43,8 +51,8 @@ LOG_MAX_BYTES = 256 * 1024
 
 def instance_server_name(directory: Path) -> str:
     """데이터 폴더마다 인스턴스를 하나씩 둔다. 개발용 폴더로 띄운 앱은 실제 앱과 함께 돌 수 있다."""
-    digest = hashlib.sha256(str(directory.resolve()).encode("utf-8")).hexdigest()[:16]
-    return f"dday-alarm-{digest}"
+    checksum = zlib.crc32(str(directory.resolve()).encode("utf-8"))
+    return f"dday-alarm-{checksum:08x}"
 
 
 def instance_lock_path(name: str) -> str:
@@ -130,6 +138,7 @@ class AppController(QObject):
         self._project_dialog: ProjectDialog | None = None
         self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
         self.overlay.row_context_requested.connect(self._show_row_menu)
+        self.overlay.resource_icon_clicked.connect(self.open_resources)
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
@@ -252,6 +261,49 @@ class AppController(QObject):
         menu.exec(position)
         menu.deleteLater()
 
+    def open_resources(self, project_id: str, resource_type: str, position: QPoint) -> None:
+        """같은 종류가 하나면 바로 열고, 여러 개면 고르게 한다."""
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        kind = ResourceType(resource_type)
+        group = resources_by_type(project).get(kind, [])
+        if len(group) == 1:
+            self._open_resource(group[0], position)
+        elif group:
+            self._show_resource_chooser(project, kind, group, position)
+
+    def _open_resource(self, resource: Resource, position: QPoint) -> None:
+        if not launcher.resource_exists(resource):
+            self._show_notice(f"{theme.TEXT_PATH_MISSING}\n{resource.target}", position)
+        elif not launcher.open_resource(resource):
+            self._show_notice(f"{theme.TEXT_OPEN_FAILED}\n{resource.target}", position)
+
+    def _show_notice(self, text: str, position: QPoint) -> None:
+        # 알림 센터가 꺼져 있어도 보이도록 클릭한 자리에 바로 띄운다.
+        QToolTip.showText(position, text, self.overlay)
+
+    def _show_resource_chooser(
+        self, project: Project, kind: ResourceType, group: list[Resource], position: QPoint
+    ) -> None:
+        menu = QMenu()
+        menu.setToolTipsVisible(True)
+        title = theme.TEXT_CHOOSER_TITLE.format(type_name=theme.RESOURCE_TYPE_NAMES[kind])
+        menu.addAction(f"{title} · {project.name}").setEnabled(False)
+        menu.addSeparator()
+        for resource in group:
+            text = resource.label or resource.target
+            exists = launcher.resource_exists(resource)
+            if not exists:
+                # 탭 뒤의 글자는 메뉴 오른쪽에 정렬된다.
+                text = f"{text}\t{theme.TEXT_PATH_MISSING}"
+            action = menu.addAction(text)
+            action.setToolTip(resource.target)
+            action.setEnabled(exists)
+            action.triggered.connect(lambda _=False, r=resource: self._open_resource(r, position))
+        menu.exec(position)
+        menu.deleteLater()
+
     def mark_project_done(self, project_id: str) -> None:
         project = find_project(self._data, project_id)
         if project is not None:
@@ -328,22 +380,36 @@ def load_data_or_notify() -> AppData | None:
     return result.data
 
 
+class BoundedFileHandler(logging.FileHandler):
+    """크기가 차면 이전 파일 하나만 남기고 새로 쓴다.
+
+    logging.handlers.RotatingFileHandler는 socket, pickle 등을 함께 불러와
+    메모리를 약 1.5MB 더 쓰므로 필요한 만큼만 직접 구현한다 (SPEC §10).
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self.stream is not None and os.fstat(self.stream.fileno()).st_size >= LOG_MAX_BYTES:
+            self._rotate()
+        super().emit(record)
+
+    def _rotate(self) -> None:
+        self.stream.close()
+        self.stream = None
+        try:
+            os.replace(self.baseFilename, f"{self.baseFilename}.1")
+        except OSError:
+            pass  # 교체하지 못해도 로그 때문에 앱이 멈추면 안 된다. 다음 기록 때 다시 시도한다.
+
+
 def configure_logging() -> None:
-    """자동 실행은 콘솔이 없으므로 파일에 남긴다. 파일 크기는 회전으로 제한한다."""
+    """자동 실행은 콘솔이 없으므로 파일에 남긴다. 파일 크기는 제한한다."""
     handlers: list[logging.Handler] = []
     # pythonw로 실행하면 sys.stderr가 None이다.
     if sys.stderr is not None:
         handlers.append(logging.StreamHandler())
     try:
         storage.data_dir().mkdir(parents=True, exist_ok=True)
-        handlers.append(
-            RotatingFileHandler(
-                storage.data_dir() / LOG_FILE_NAME,
-                maxBytes=LOG_MAX_BYTES,
-                backupCount=1,
-                encoding="utf-8",
-            )
-        )
+        handlers.append(BoundedFileHandler(storage.data_dir() / LOG_FILE_NAME, encoding="utf-8"))
     except OSError:
         pass  # 로그를 못 남겨도 앱은 실행한다.
     logging.basicConfig(
@@ -366,6 +432,7 @@ def apply_app_style(app: QApplication) -> None:
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     palette = app.palette()
     palette.setColor(QPalette.ColorRole.Accent, QColor(theme.ACCENT_COLOR))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(theme.ACCENT_COLOR))
     app.setPalette(palette)
 
 

@@ -1,6 +1,7 @@
 """UI 문구와 색상 상수."""
 
 from dday_alarm.logic import Urgency
+from dday_alarm.models import ResourceType
 
 APP_NAME = "D-day Alarm"
 
@@ -12,6 +13,8 @@ OVERLAY_BORDER_RGBA = (255, 255, 255, 31)
 OVERLAY_TEXT_COLOR = "#F1F3F5"
 OVERLAY_MUTED_COLOR = "#AAB3BE"
 OVERLAY_EMPTY_COLOR = "#8FD0A8"
+OVERLAY_ICON_COLOR = "#D7DCE2"
+OVERLAY_ICON_HOVER_RGBA = (255, 255, 255, 36)
 FONT_FAMILY = "Malgun Gothic"
 FONT_FAMILY_DDAY = "Consolas"
 
@@ -61,6 +64,23 @@ TEXT_NAME_REQUIRED = "이름을 입력하세요."
 TEXT_SAVE = "저장"
 TEXT_CANCEL = "취소"
 TEXT_COLOR_CUSTOM = "사용자 지정"
+RESOURCE_TYPE_NAMES: dict[ResourceType, str] = {
+    ResourceType.FOLDER: "폴더",
+    ResourceType.FILE: "파일",
+    ResourceType.URL: "링크",
+}
+TEXT_RESOURCES = "연결"
+TEXT_RESOURCE_COUNT = "{type_name} {count}개"
+TEXT_RESOURCE_LABEL = "표시 이름"
+TEXT_RESOURCE_REMOVE = "연결 삭제"
+TEXT_PICK_FOLDER = "폴더 선택"
+TEXT_PICK_FILE = "파일 선택"
+TEXT_ADD_LINK = "링크 추가"
+TEXT_LINK_PLACEHOLDER = "https://"
+TEXT_LINK_INVALID = "올바른 링크를 입력하세요."
+TEXT_CHOOSER_TITLE = "열 {type_name} 선택"
+TEXT_PATH_MISSING = "경로 없음"
+TEXT_OPEN_FAILED = "열 수 없음"
 TEXT_HIDE_WIDGET = "위젯 숨기기"
 TEXT_SHOW_WIDGET = "위젯 보이기"
 TEXT_ALWAYS_ON_TOP = "항상 위에 표시"

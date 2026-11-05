@@ -8,9 +8,18 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from math import ceil
+from pathlib import PureWindowsPath
 from typing import Any
 
-from dday_alarm.models import AppData, Milestone, MilestoneKind, Project, ProjectStatus
+from dday_alarm.models import (
+    AppData,
+    Milestone,
+    MilestoneKind,
+    Project,
+    ProjectStatus,
+    Resource,
+    ResourceType,
+)
 
 NO_DUE_LABEL = "기한 없음"
 ALL_DONE_LABEL = "완료 처리?"
@@ -39,6 +48,7 @@ class ProjectInput:
     color: str
     milestone_title: str = DEFAULT_MILESTONE_TITLE
     due: datetime | None = None
+    resources: tuple[Resource, ...] | None = None  # None이면 기존 연결을 그대로 둔다.
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +166,8 @@ def add_project(data: AppData, values: ProjectInput) -> Project:
     project = Project(name=_clean_name(values.name), color=values.color)
     if values.due is not None:
         project.milestones.append(_new_milestone(values))
+    if values.resources is not None:
+        project.resources = list(values.resources)
     data.projects.append(project)
     return project
 
@@ -164,6 +176,8 @@ def update_project(project: Project, values: ProjectInput) -> None:
     """마일스톤 하나만 고친다. 다른 마일스톤과 알 수 없는 필드는 그대로 둔다."""
     project.name = _clean_name(values.name)
     project.color = values.color
+    if values.resources is not None:
+        project.resources = list(values.resources)
     target = edit_target_milestone(project)
     if values.due is None:
         if target is not None:
@@ -173,6 +187,52 @@ def update_project(project: Project, values: ProjectInput) -> None:
     else:
         target.title = _milestone_title(values)
         target.due = values.due
+
+
+def resources_by_type(project: Project) -> dict[ResourceType, list[Resource]]:
+    """종류별로 묶는다. 키 순서는 폴더, 파일, 링크이고 항목이 있는 종류만 넣는다."""
+    groups: dict[ResourceType, list[Resource]] = {}
+    for resource_type in ResourceType:
+        group = [resource for resource in project.resources if resource.type is resource_type]
+        if group:
+            groups[resource_type] = group
+    return groups
+
+
+def normalize_url(text: str) -> str | None:
+    """http(s) 주소로 정리한다. 열 수 없는 주소면 None. 스킴이 없으면 https를 붙인다."""
+    cleaned = text.strip()
+    if not cleaned or any(character.isspace() for character in cleaned):
+        return None
+    candidate = cleaned if "://" in cleaned else f"https://{cleaned}"
+    # 링크를 다룰 때만 필요하므로 그때 불러온다 (SPEC §10).
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(candidate)
+        _ = parts.port  # 잘못된 포트는 여기서 ValueError가 난다.
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    # mailto:a@b.com을 잘못 받아들이지 않고, 접속지를 속이는 a.com@b.com 형태도 막는다.
+    if "@" in parts.netloc:
+        return None
+    return candidate
+
+
+def default_resource_label(resource_type: ResourceType, target: str) -> str:
+    if resource_type is ResourceType.URL:
+        from urllib.parse import urlsplit
+
+        return urlsplit(target).hostname or target
+    # C:\ 같은 드라이브 루트는 이름이 비어 있다.
+    return PureWindowsPath(target).name or target
+
+
+def new_resource(resource_type: ResourceType, target: str, label: str = "") -> Resource:
+    cleaned = label.strip() or default_resource_label(resource_type, target)
+    return Resource(type=resource_type, label=cleaned, target=target)
 
 
 def complete_project(project: Project, now: datetime) -> None:

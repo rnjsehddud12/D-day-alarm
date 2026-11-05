@@ -1,11 +1,21 @@
 """Windows 전용 호출. 레지스트리와 ctypes 코드는 이 모듈에만 둔다."""
 
+import ctypes
 import sys
 import winreg
+from ctypes import wintypes
 from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE = "DdayAlarm"
+ASFW_ANY = 0xFFFFFFFF
+
+
+def allow_foreground() -> None:
+    """위젯은 포커스를 받지 않으므로, 이걸 부르지 않으면 연 창이 다른 창 뒤에 뜰 수 있다."""
+    user32 = ctypes.WinDLL("user32")
+    user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+    user32.AllowSetForegroundWindow(ASFW_ANY)
 
 
 def autostart_command() -> str:
