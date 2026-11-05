@@ -7,7 +7,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -16,25 +16,18 @@ from PySide6.QtGui import (
     QGuiApplication,
     QMouseEvent,
     QPainter,
-    QPainterPath,
     QPaintEvent,
-    QPen,
     QScreen,
 )
 from PySide6.QtWidgets import QWidget
 
-from dday_alarm.logic import Urgency, dday_info, resources_by_type, sorted_active_projects
-from dday_alarm.models import AppData, Project, ResourceType
+from dday_alarm.logic import Urgency, dday_info, sorted_active_projects
+from dday_alarm.models import AppData
 from dday_alarm.ui import theme
+from dday_alarm.ui.views import dday_text
 
 SCREEN_MARGIN = 16
-WIDTH = 340
-ICON_SIZE = 16
-ICON_CELL = 22
-ICON_CELL_HEIGHT = 24
-ICON_CELL_RADIUS = 5
-ICON_COUNT_WIDTH = 10
-ICON_STROKE = 1.4
+WIDTH = 300
 PADDING = 6
 ROW_HEIGHT = 30
 ROW_PADDING = 8
@@ -48,64 +41,6 @@ BADGE_RADIUS = 5
 MIN_TITLE_WIDTH = 24
 
 
-def _folder_path() -> QPainterPath:
-    path = QPainterPath(QPointF(2, 5.5))
-    path.quadTo(2, 4, 3.5, 4)
-    path.lineTo(7, 4)
-    path.lineTo(8.5, 6)
-    path.lineTo(12.5, 6)
-    path.quadTo(14, 6, 14, 7.5)
-    path.lineTo(14, 12.5)
-    path.quadTo(14, 14, 12.5, 14)
-    path.lineTo(3.5, 14)
-    path.quadTo(2, 14, 2, 12.5)
-    path.closeSubpath()
-    return path
-
-
-def _file_path() -> QPainterPath:
-    path = QPainterPath(QPointF(4, 2))
-    path.lineTo(9, 2)
-    path.lineTo(12, 5)
-    path.lineTo(12, 14)
-    path.lineTo(4, 14)
-    path.closeSubpath()
-    path.moveTo(9, 2)
-    path.lineTo(9, 5)
-    path.lineTo(12, 5)
-    return path
-
-
-def _link_path() -> QPainterPath:
-    path = QPainterPath(QPointF(6.5, 9.5))
-    path.lineTo(9.5, 6.5)
-    path.moveTo(7, 4.5)
-    path.lineTo(8, 3.5)
-    path.cubicTo(9.1, 2.4, 10.9, 2.4, 12, 3.5)
-    path.cubicTo(13.1, 4.6, 13.1, 6.4, 12, 7.5)
-    path.lineTo(11, 8.5)
-    path.moveTo(9, 11.5)
-    path.lineTo(8, 12.5)
-    path.cubicTo(6.9, 13.6, 5.1, 13.6, 4, 12.5)
-    path.cubicTo(2.9, 11.4, 2.9, 9.6, 4, 8.5)
-    path.lineTo(5, 7.5)
-    return path
-
-
-ICON_PATHS: dict[ResourceType, QPainterPath] = {
-    ResourceType.FOLDER: _folder_path(),
-    ResourceType.FILE: _file_path(),
-    ResourceType.URL: _link_path(),
-}
-
-
-@dataclass(frozen=True, slots=True)
-class OverlayIcon:
-    resource_type: ResourceType
-    count: int
-    tooltip: str
-
-
 @dataclass(frozen=True, slots=True)
 class OverlayRow:
     name: str
@@ -114,20 +49,6 @@ class OverlayRow:
     label: str
     urgency: Urgency
     project_id: str = ""
-    icons: tuple[OverlayIcon, ...] = ()
-
-
-def _overlay_icons(project: Project) -> tuple[OverlayIcon, ...]:
-    icons = []
-    for resource_type, group in resources_by_type(project).items():
-        if len(group) == 1:
-            tooltip = group[0].label or group[0].target
-        else:
-            tooltip = theme.TEXT_RESOURCE_COUNT.format(
-                type_name=theme.RESOURCE_TYPE_NAMES[resource_type], count=len(group)
-            )
-        icons.append(OverlayIcon(resource_type, len(group), tooltip))
-    return tuple(icons)
 
 
 def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
@@ -137,19 +58,10 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
     rows = []
     for project in visible:
         info = dday_info(project, now, data.settings.dday_show_minutes)
-        label = info.label
-        if info.urgency is Urgency.OVERDUE:
-            label = f"{label} {theme.TEXT_OVERDUE_SUFFIX}"
         title = info.milestone.title if info.milestone else ""
         rows.append(
             OverlayRow(
-                project.name,
-                project.color,
-                title,
-                label,
-                info.urgency,
-                project.id,
-                _overlay_icons(project),
+                project.name, project.color, title, dday_text(info), info.urgency, project.id
             )
         )
     return rows, len(projects) - len(visible)
@@ -157,7 +69,9 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
 
 class OverlayWidget(QWidget):
     row_context_requested = Signal(str, QPoint)  # 프로젝트 id, 화면 좌표
-    resource_icon_clicked = Signal(str, str, QPoint)  # 프로젝트 id, 리소스 종류, 화면 좌표
+    row_clicked = Signal(str)  # 프로젝트 id
+    hover_entered = Signal()
+    hover_left = Signal()
     new_project_requested = Signal()  # 빈 상태를 클릭했을 때
     background_context_requested = Signal(QPoint)  # 행이 아닌 곳을 우클릭했을 때, 화면 좌표
 
@@ -173,13 +87,9 @@ class OverlayWidget(QWidget):
         # 위젯이 뜨거나 갱신될 때 사용자가 쓰던 창의 포커스를 뺏지 않는다.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        # 추적 이벤트는 위젯 안에서 움직일 때만 온다. 전역 마우스 훅이 아니다.
-        self.setMouseTracking(True)
-
         self._rows: list[OverlayRow] = []
         self._more_count = 0
-        self._hover_icon: tuple[int, ResourceType] | None = None
-        self._pressed_icon: tuple[int, ResourceType] | None = None
+        self._pressed_row: int | None = None
         # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
         self._background = QColor(*theme.OVERLAY_BACKGROUND_RGB, max(1, round(opacity * 255)))
         self._border = QColor(*theme.OVERLAY_BORDER_RGBA)
@@ -214,9 +124,8 @@ class OverlayWidget(QWidget):
             return
         self._rows = rows
         self._more_count = more_count
-        self._pressed_icon = None
+        self._pressed_row = None
         self._pressed_empty = False
-        self._set_hover_icon(None)
         self._sync_empty_cursor()
         self._apply_size()
         self.update()
@@ -282,65 +191,30 @@ class OverlayWidget(QWidget):
         width = QFontMetrics(self._dday_font).horizontalAdvance(row.label) + 2 * BADGE_PADDING
         return QRectF(right - width, y + (ROW_HEIGHT - BADGE_HEIGHT) / 2, width, BADGE_HEIGHT)
 
-    def _icon_rects(self, row: OverlayRow, y: int) -> list[tuple[OverlayIcon, QRectF]]:
-        """아이콘은 D-day 바로 왼쪽에 종류 순서대로 놓는다."""
-        rects = []
-        x = self._dday_rect(row, y).left() - GAP / 2
-        for icon in reversed(row.icons):
-            width = ICON_CELL + (ICON_COUNT_WIDTH if icon.count > 1 else 0)
-            x -= width
-            top = y + (ROW_HEIGHT - ICON_CELL_HEIGHT) / 2
-            rects.append((icon, QRectF(x, top, width, ICON_CELL_HEIGHT)))
-        rects.reverse()
-        return rects
-
-    def _icon_at(self, position: QPointF) -> tuple[int, OverlayIcon] | None:
-        index = self._row_index_at(int(position.y()))
-        if index is None:
-            return None
-        for icon, rect in self._icon_rects(self._rows[index], PADDING + index * ROW_HEIGHT):
-            if rect.contains(position):
-                return index, icon
-        return None
-
-    def _set_hover_icon(self, hit: tuple[int, OverlayIcon] | None) -> None:
-        key = None if hit is None else (hit[0], hit[1].resource_type)
-        if key == self._hover_icon:
-            return
-        self._hover_icon = key
-        if hit is None:
-            self.unsetCursor()
-            self.setToolTip("")
-        else:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.setToolTip(hit[1].tooltip)
-        self.update()
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        self._set_hover_icon(self._icon_at(event.position()))
+    def enterEvent(self, _event: QEvent) -> None:
+        self.hover_entered.emit()
 
     def leaveEvent(self, _event: QEvent) -> None:
-        self._set_hover_icon(None)
+        self.hover_left.emit()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() is Qt.MouseButton.LeftButton:
             self._pressed_empty = not self._rows
-            hit = self._icon_at(event.position())
-            self._pressed_icon = None if hit is None else (hit[0], hit[1].resource_type)
+            self._pressed_row = self._row_index_at(int(event.position().y()))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() is not Qt.MouseButton.LeftButton:
             return
         pressed_empty, self._pressed_empty = self._pressed_empty, False
-        if pressed_empty and not self._rows and self.rect().contains(event.position().toPoint()):
-            self.new_project_requested.emit()
+        pressed_row, self._pressed_row = self._pressed_row, None
+        if not self.rect().contains(event.position().toPoint()):
             return
-        hit = self._icon_at(event.position())
-        pressed, self._pressed_icon = self._pressed_icon, None
-        if hit is not None and pressed == (hit[0], hit[1].resource_type):
-            project_id = self._rows[hit[0]].project_id
-            position = event.globalPosition().toPoint()
-            self.resource_icon_clicked.emit(project_id, hit[1].resource_type.value, position)
+        if pressed_empty and not self._rows:
+            self.new_project_requested.emit()
+        elif pressed_row is not None and pressed_row == self._row_index_at(
+            int(event.position().y())
+        ):
+            self.row_clicked.emit(self._rows[pressed_row].project_id)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
@@ -354,8 +228,8 @@ class OverlayWidget(QWidget):
             self._paint_empty(painter)
             return
         y = PADDING
-        for index, row in enumerate(self._rows):
-            self._paint_row(painter, row, index, y)
+        for row in self._rows:
+            self._paint_row(painter, row, y)
             y += ROW_HEIGHT
         if self._more_count:
             self._paint_more(painter, y)
@@ -378,7 +252,7 @@ class OverlayWidget(QWidget):
             theme.TEXT_ADD_PROJECT_HINT,
         )
 
-    def _paint_row(self, painter: QPainter, row: OverlayRow, index: int, y: int) -> None:
+    def _paint_row(self, painter: QPainter, row: OverlayRow, y: int) -> None:
         left = PADDING + ROW_PADDING
         center_y = y + ROW_HEIGHT / 2
 
@@ -387,45 +261,9 @@ class OverlayWidget(QWidget):
         painter.drawEllipse(QRectF(left, center_y - DOT_SIZE / 2, DOT_SIZE, DOT_SIZE))
 
         self._paint_dday(painter, row, y)
-        icon_rects = self._icon_rects(row, y)
-        for icon, rect in icon_rects:
-            self._paint_icon(painter, icon, rect, (index, icon.resource_type) == self._hover_icon)
-
         text_left = left + DOT_SIZE + GAP
-        text_right = icon_rects[0][1].left() if icon_rects else self._dday_rect(row, y).left()
+        text_right = self._dday_rect(row, y).left()
         self._paint_texts(painter, row, text_left, y, text_right - GAP - text_left)
-
-    def _paint_icon(
-        self, painter: QPainter, icon: OverlayIcon, rect: QRectF, hovered: bool
-    ) -> None:
-        if hovered:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(*theme.OVERLAY_ICON_HOVER_RGBA))
-            painter.drawRoundedRect(rect, ICON_CELL_RADIUS, ICON_CELL_RADIUS)
-        color = QColor(theme.OVERLAY_ICON_COLOR)
-        icon_x = rect.left() + (ICON_CELL - ICON_SIZE) / 2
-        icon_y = rect.top() + (rect.height() - ICON_SIZE) / 2
-        painter.save()
-        painter.translate(icon_x, icon_y)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(
-            QPen(
-                color,
-                ICON_STROKE,
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-                Qt.PenJoinStyle.RoundJoin,
-            )
-        )
-        painter.drawPath(ICON_PATHS[icon.resource_type])
-        painter.restore()
-        if icon.count > 1:
-            painter.setFont(self._more_font)
-            painter.setPen(color)
-            count_area = QRectF(
-                rect.left() + ICON_CELL - 2, rect.top(), ICON_COUNT_WIDTH, rect.height()
-            )
-            painter.drawText(count_area, Qt.AlignmentFlag.AlignCenter, str(icon.count))
 
     def _paint_dday(self, painter: QPainter, row: OverlayRow, y: int) -> None:
         text_color, badge_color = theme.URGENCY_COLORS[row.urgency]

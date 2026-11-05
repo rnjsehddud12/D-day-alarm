@@ -29,6 +29,23 @@ URGENCY_COLORS: dict[Urgency, tuple[str, str | None]] = {
     Urgency.OVERDUE: ("#FFFFFF", "#D92D30"),
 }
 
+URGENCY_BIG_COLORS: dict[Urgency, str] = {
+    Urgency.CALM: "#8FD0A8",
+    Urgency.SOON: "#FFC46B",
+    Urgency.URGENT: "#FF8F4D",
+    Urgency.TODAY: "#FF6B63",
+    Urgency.OVERDUE: "#FF6B63",
+}
+PANEL_MIN_ALPHA = 240
+PANEL_BAR_COLOR = "#1F242B"
+PANEL_BUTTON_BORDER = "rgba(255, 255, 255, 51)"
+PANEL_DISABLED_COLOR = "#5B6470"
+PANEL_NODE_COLOR = "#6B7480"
+PANEL_TRACK_RGBA = (255, 255, 255, 36)
+PANEL_BOX_BORDER_RGBA = (255, 255, 255, 107)
+PANEL_ROW_HOVER_RGBA = (255, 255, 255, 16)
+PANEL_ROW_SELECTED_RGBA = (79, 124, 255, 46)
+
 ACCENT_COLOR = "#4F7CFF"
 DIALOG_ERROR_COLOR = "#FF9A92"
 SWATCH_RING_COLOR = "#FFFFFF"
@@ -42,6 +59,34 @@ PROJECT_COLORS: list[tuple[str, str]] = [
     ("#8A97A6", "회색"),
 ]
 
+TEXT_ACTIVE_COUNT = "진행 중 {count}개"
+TEXT_SELECTED_COUNT = "{count}개 선택"
+TEXT_SELECT_PROJECT = "{name} 선택"
+TEXT_SELECT_ALL = "전체 선택"
+TEXT_CLEAR_SELECTION = "선택 해제"
+TEXT_COMPLETE_STEP = "단계 완료"
+TEXT_COMPLETE_STEP_HINT = "선택한 프로젝트의 현재 단계를 완료합니다"
+TEXT_COMPLETE_PROJECT = "프로젝트 완료"
+TEXT_COMPLETE_PROJECT_HINT = "선택한 프로젝트 전체를 완료 처리합니다"
+TEXT_DELETE_CONFIRM_MANY = (
+    "다음 {count}개 프로젝트를 삭제할까요?\n\n{names}\n\n삭제하면 되돌릴 수 없습니다."
+)
+TEXT_NO_DUE_LINE = "마감이 정해지지 않았습니다"
+TEXT_ALL_STEPS_DONE = "모든 단계 완료"
+TEXT_STEP_DONE = "완료"
+TEXT_BACK_TO_LIST = "목록으로"
+TEXT_PIN = "맨 위에 고정"
+TEXT_CLOSE = "닫기 (Esc)"
+TEXT_ALL_DONE_SUGGESTION = "모든 단계를 끝냈습니다. 프로젝트를 완료할까요?"
+TEXT_FINISH_PROJECT = "완료 처리"
+TEXT_PROGRESS = "진행도 {text}"
+TEXT_MODE_STEPS = "단계"
+TEXT_MODE_TIME = "시간"
+TEXT_RESOURCE_SECTION = "연결된 항목"
+TEXT_NO_RESOURCES = "연결된 폴더, 파일, 링크가 없습니다."
+TEXT_OPEN_ALL = "모두 열기"
+TEXT_OPEN_ALL_MISSING = "경로 없음 {count}개는 열지 않았습니다"
+TEXT_ARCHIVE = "보관"
 TEXT_NEW_PROJECT = "새 프로젝트"
 TEXT_ADD_PROJECT_HINT = "+ 새 프로젝트"
 TEXT_EDIT_PROJECT = "프로젝트 수정"

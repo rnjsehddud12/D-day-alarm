@@ -423,14 +423,6 @@ def test_unknown_project_or_type_without_resources_does_nothing(qapp, opened, no
     controller.overlay.deleteLater()
 
 
-def test_clicking_widget_icon_reaches_open(resource_controller, opened, tmp_path):
-    project = resource_controller._data.projects[0]
-
-    resource_controller.overlay.resource_icon_clicked.emit(project.id, "folder", QPoint(1, 2))
-
-    assert opened == [str(tmp_path)]
-
-
 def test_refresh_does_not_touch_disk_for_resources(resource_controller, monkeypatch):
     def fail(_resource):
         raise AssertionError("주기적 갱신에서 경로를 확인하면 네트워크 드라이브에서 멈춘다")
@@ -440,9 +432,7 @@ def test_refresh_does_not_touch_disk_for_resources(resource_controller, monkeypa
     resource_controller.refresh()
 
 
-def test_resources_added_in_dialog_appear_on_widget_and_survive_restart(
-    qapp, controller, monkeypatch
-):
+def test_resources_added_in_dialog_survive_restart(qapp, controller, monkeypatch):
     project_id = controller._data.projects[0].id
 
     def act() -> None:
@@ -453,7 +443,6 @@ def test_resources_added_in_dialog_appear_on_widget_and_survive_restart(
     QTimer.singleShot(0, act)
     controller.open_edit_project(project_id)
 
-    assert [icon.resource_type for icon in controller.overlay._rows[0].icons] == [ResourceType.URL]
     [saved] = storage.load().data.projects[0].resources
     assert saved.target == "https://example.com"
     assert saved.label == "example.com"

@@ -10,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 
 from PySide6.QtCore import QDir, QLockFile, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,21 +25,40 @@ from dday_alarm import __version__, launcher, storage, winapi
 from dday_alarm.logic import (
     ProjectInput,
     add_project,
+    archive_project,
+    complete_current_milestone,
     complete_project,
     dday_info,
     delete_project,
     find_project,
     resources_by_type,
+    set_milestone_done,
+    set_pinned,
+    set_progress_mode,
     sorted_active_projects,
     update_project,
     update_settings,
 )
-from dday_alarm.models import AppData, Project, Resource, ResourceType, now_local
+from dday_alarm.models import (
+    AppData,
+    ProgressMode,
+    Project,
+    ProjectStatus,
+    Resource,
+    ResourceType,
+    now_local,
+)
 from dday_alarm.ui import theme
+from dday_alarm.ui.detail_panel import DetailPanel
+from dday_alarm.ui.expanded_list import ExpandedList
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
+from dday_alarm.ui.shell import Mode, WidgetShell
+from dday_alarm.ui.views import DetailView, ProjectRowView, detail_view, list_rows
 
 logger = logging.getLogger("dday_alarm")
+
+ProjectRowsOrDetail = tuple[ProjectRowView, ...] | DetailView | None
 
 REFRESH_INTERVAL_MS = 60_000
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
@@ -138,9 +157,26 @@ class AppController(QObject):
         self._project_dialog: ProjectDialog | None = None
         self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
         self.overlay.row_context_requested.connect(self._show_row_menu)
-        self.overlay.resource_icon_clicked.connect(self.open_resources)
+        self.overlay.row_clicked.connect(self.open_detail)
         self.overlay.new_project_requested.connect(self.open_new_project)
         self.overlay.background_context_requested.connect(self._show_background_menu)
+        self._selected: set[str] = set()
+        self._missing_resources: set[str] = set()
+        self._shown_view: ProjectRowsOrDetail = None
+        self.shell = WidgetShell(
+            self.overlay,
+            self._build_list,
+            self._build_detail,
+            hover_expand_ms=data.settings.hover_expand_ms,
+            collapse_delay_ms=data.settings.collapse_delay_ms,
+            opacity=data.settings.opacity,
+            always_on_top=data.settings.always_on_top,
+            has_rows=lambda: bool(sorted_active_projects(self._data.projects)),
+            has_selection=lambda: bool(self._selected),
+            parent=self,
+        )
+        self.shell.closed.connect(self._selected.clear)
+        self.shell.escape_pressed.connect(self._on_escape)
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
@@ -200,18 +236,189 @@ class AppController(QObject):
         tooltip = tray_tooltip(self._data, now)
         if tooltip != self.tray.toolTip():
             self.tray.setToolTip(tooltip)
+        self._refresh_panel(now)
+
+    def _refresh_panel(self, now: datetime) -> None:
+        """패널이 열려 있고 내용이 바뀌었을 때만 다시 만든다."""
+        if self.shell.mode is Mode.COLLAPSED:
+            return
+        if self.shell.mode is Mode.LIST:
+            if not sorted_active_projects(self._data.projects):
+                self.shell.collapse()
+                return
+            view = list_rows(self._data, now)
+        else:
+            project = find_project(self._data, self.shell.detail_id)
+            if project is None or project.status is not ProjectStatus.ACTIVE:
+                self.shell.collapse()
+                return
+            view = detail_view(project, self._data, now, self._missing_resources)
+        if view != self._shown_view:
+            self.shell.rebuild()
+
+    def _build_list(self) -> ExpandedList:
+        rows = list_rows(self._data, now_local())
+        self._shown_view = rows
+        self._selected &= {row.project_id for row in rows}
+        content = ExpandedList(rows, self._selected)
+        content.project_clicked.connect(self.open_detail)
+        content.project_context_requested.connect(self._show_row_menu)
+        content.resource_clicked.connect(self.open_resources)
+        content.new_project_clicked.connect(self.open_new_project)
+        content.selection_toggled.connect(self.set_selected)
+        content.select_all_clicked.connect(self.select_all)
+        content.clear_selection_clicked.connect(self.clear_selection)
+        content.complete_steps_clicked.connect(self.complete_selected_steps)
+        content.complete_projects_clicked.connect(self.complete_selected_projects)
+        content.delete_clicked.connect(self.confirm_delete_selected)
+        return content
+
+    def _build_detail(self, project_id: str) -> DetailPanel:
+        project = find_project(self._data, project_id)
+        view = detail_view(project, self._data, now_local(), self._missing_resources)
+        self._shown_view = view
+        content = DetailPanel(view)
+        content.back_clicked.connect(self.back_to_list)
+        content.close_clicked.connect(self.shell.collapse)
+        content.pin_clicked.connect(lambda: self.toggle_pin(project_id))
+        content.progress_mode_clicked.connect(lambda mode: self.change_mode(project_id, mode))
+        content.milestone_clicked.connect(lambda m: self.toggle_milestone(project_id, m))
+        content.resource_clicked.connect(lambda r, pos: self.open_one_resource(project_id, r, pos))
+        content.open_all_clicked.connect(lambda: self.open_all_resources(project_id))
+        content.edit_clicked.connect(lambda: self.open_edit_project(project_id))
+        content.complete_clicked.connect(lambda: self.mark_project_done(project_id))
+        content.archive_clicked.connect(lambda: self.archive(project_id))
+        content.delete_clicked.connect(lambda: self.confirm_delete_project(project_id))
+        return content
+
+    def open_detail(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        self._selected.clear()
+        self._update_missing_resources(project)
+        self.shell.show_detail(project_id)
+
+    def _update_missing_resources(self, project: Project | None) -> None:
+        # 끊긴 네트워크 드라이브는 확인이 오래 걸릴 수 있으므로 60초 갱신에서는 하지 않는다.
+        self._missing_resources = {
+            resource.id
+            for resource in (project.resources if project else [])
+            if not launcher.resource_exists(resource)
+        }
+
+    def back_to_list(self) -> None:
+        self.shell.show_list(pinned=True)
+
+    def _on_escape(self) -> None:
+        if self._selected:
+            self.clear_selection()
+        else:
+            self.shell.collapse()
+
+    def set_selected(self, project_id: str, selected: bool) -> None:
+        if selected:
+            self._selected.add(project_id)
+            self.shell.activate_panel()
+        else:
+            self._selected.discard(project_id)
+        self.shell.rebuild()
+
+    def select_all(self) -> None:
+        self._selected |= {project.id for project in sorted_active_projects(self._data.projects)}
+        self.shell.rebuild()
+
+    def clear_selection(self) -> None:
+        self._selected.clear()
+        self.shell.rebuild()
+
+    def _selected_projects(self) -> list[Project]:
+        return [project for project in self._data.projects if project.id in self._selected]
+
+    def complete_selected_steps(self) -> None:
+        now = now_local()
+        for project in self._selected_projects():
+            complete_current_milestone(project, now)
+        self._selected.clear()
+        self._after_data_change()
+
+    def complete_selected_projects(self) -> None:
+        now = now_local()
+        for project in self._selected_projects():
+            complete_project(project, now)
+        self._selected.clear()
+        self._after_data_change()
+
+    def confirm_delete_selected(self) -> None:
+        projects = self._selected_projects()
+        names = "\n".join(f"· {project.name}" for project in projects)
+        text = theme.TEXT_DELETE_CONFIRM_MANY.format(count=len(projects), names=names)
+        if self._ask_delete(text):
+            for project in projects:
+                delete_project(self._data, project.id)
+            self._selected.clear()
+            self._after_data_change()
+
+    def toggle_pin(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            set_pinned(project, not project.pinned)
+            self._after_data_change()
+
+    def change_mode(self, project_id: str, mode: ProgressMode) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            set_progress_mode(project, mode)
+            self._after_data_change()
+
+    def toggle_milestone(self, project_id: str, milestone_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        for milestone in project.milestones:
+            if milestone.id == milestone_id:
+                set_milestone_done(milestone, not milestone.done, now_local())
+                self._after_data_change()
+                return
+
+    def archive(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            archive_project(project)
+            self._after_data_change()
+
+    def open_one_resource(self, project_id: str, resource_id: str, position: QPoint) -> None:
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        for resource in project.resources:
+            if resource.id == resource_id:
+                self._open_resource(resource, position)
+                return
+
+    def open_all_resources(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is None:
+            return
+        missing = 0
+        for resource in project.resources:
+            if launcher.resource_exists(resource):
+                launcher.open_resource(resource)
+            else:
+                missing += 1
+        if missing:
+            self._show_notice(theme.TEXT_OPEN_ALL_MISSING.format(count=missing), QCursor.pos())
 
     def show_widget(self) -> None:
-        self.overlay.show()
-        self.overlay.raise_()
+        self.shell.set_visible(True)
         self.toggle_widget_action.setText(theme.TEXT_HIDE_WIDGET)
 
     def hide_widget(self) -> None:
-        self.overlay.hide()
+        self.shell.set_visible(False)
         self.toggle_widget_action.setText(theme.TEXT_SHOW_WIDGET)
 
     def toggle_widget(self) -> None:
-        if self.overlay.isVisible():
+        if self.shell.is_visible():
             self.hide_widget()
         else:
             self.show_widget()
@@ -253,6 +460,7 @@ class AppController(QObject):
         finally:
             self._project_dialog = None
             dialog.deleteLater()
+            self.shell.activate_panel()
 
     def _show_row_menu(self, project_id: str, position: QPoint) -> None:
         menu = QMenu()
@@ -322,16 +530,14 @@ class AppController(QObject):
 
     def confirm_delete_project(self, project_id: str) -> None:
         project = find_project(self._data, project_id)
-        if project is not None and self._ask_delete(project.name):
+        if project is not None and self._ask_delete(
+            theme.TEXT_DELETE_CONFIRM.format(name=project.name)
+        ):
             delete_project(self._data, project_id)
             self._after_data_change()
 
-    def _ask_delete(self, name: str) -> bool:
-        box = QMessageBox(
-            QMessageBox.Icon.Warning,
-            theme.APP_NAME,
-            theme.TEXT_DELETE_CONFIRM.format(name=name),
-        )
+    def _ask_delete(self, text: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Warning, theme.APP_NAME, text)
         delete_button = box.addButton(theme.TEXT_DELETE, QMessageBox.ButtonRole.DestructiveRole)
         cancel_button = box.addButton(theme.TEXT_CANCEL, QMessageBox.ButtonRole.RejectRole)
         # 실수로 Enter를 눌러도 지워지지 않게 한다.
@@ -339,15 +545,20 @@ class AppController(QObject):
         box.exec()
         confirmed = box.clickedButton() is delete_button
         box.deleteLater()
+        self.shell.activate_panel()
         return confirmed
 
     def _after_data_change(self) -> None:
+        # 선택이나 연결이 바뀌어도 값 비교로는 알 수 없으므로 패널을 항상 다시 만든다.
+        self._shown_view = None
+        self._update_missing_resources(find_project(self._data, self.shell.detail_id or ""))
         self.refresh()
         self._save()
 
     def set_always_on_top(self, enabled: bool) -> None:
         update_settings(self._data, always_on_top=enabled)
         self.overlay.set_always_on_top(enabled)
+        self.shell.set_always_on_top(enabled)
         self._save()
 
     def set_dday_show_minutes(self, enabled: bool) -> None:

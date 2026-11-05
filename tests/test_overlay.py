@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QGuiApplication, QMouseEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QEnterEvent, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from dday_alarm.logic import NO_DUE_LABEL, Urgency
@@ -11,8 +11,6 @@ from dday_alarm.models import (
     Milestone,
     Project,
     ProjectStatus,
-    Resource,
-    ResourceType,
     Settings,
 )
 from dday_alarm.ui import theme
@@ -21,7 +19,6 @@ from dday_alarm.ui.overlay import (
     PADDING,
     ROW_HEIGHT,
     SCREEN_MARGIN,
-    OverlayIcon,
     OverlayRow,
     OverlayWidget,
     overlay_rows,
@@ -90,46 +87,6 @@ def test_row_carries_milestone_title_label_and_urgency():
     assert item == OverlayRow("캡스톤", "#4F7CFF", "최종발표", "D-2", Urgency.URGENT, source.id)
 
 
-def test_row_icons_are_grouped_with_counts_and_tooltips():
-    source = project("가", 1)
-    source.resources = [
-        Resource(type=ResourceType.URL, label="공고", target="https://a"),
-        Resource(type=ResourceType.FILE, label="이력서", target="a.pdf"),
-        Resource(type=ResourceType.FILE, label="자소서", target="b.pdf"),
-    ]
-
-    [item], _ = overlay_rows(data_with(source), NOW)
-
-    assert item.icons == (
-        OverlayIcon(ResourceType.FILE, 2, "파일 2개"),
-        OverlayIcon(ResourceType.URL, 1, "공고"),
-    )
-
-
-def test_single_resource_without_label_uses_target_as_tooltip():
-    source = project("가", 1)
-    source.resources = [Resource(type=ResourceType.FILE, target="a.pdf")]
-
-    [item], _ = overlay_rows(data_with(source), NOW)
-
-    assert item.icons[0].tooltip == "a.pdf"
-
-
-def icons_row(project_id: str = "p1") -> OverlayRow:
-    icons = (
-        OverlayIcon(ResourceType.FOLDER, 1, "자소서 폴더"),
-        OverlayIcon(ResourceType.FILE, 2, "파일 2개"),
-        OverlayIcon(ResourceType.URL, 1, "공고"),
-    )
-    return OverlayRow("캡스톤", "#4F7CFF", "시연", "D-2", Urgency.URGENT, project_id, icons)
-
-
-def icon_center(widget: OverlayWidget, row_index: int, icon_index: int) -> QPointF:
-    y = PADDING + row_index * ROW_HEIGHT
-    _, rect = widget._icon_rects(widget._rows[row_index], y)[icon_index]
-    return rect.center()
-
-
 def send_mouse(widget: OverlayWidget, kind: QEvent.Type, position: QPointF, button=None) -> None:
     button = Qt.MouseButton.LeftButton if button is None else button
     pressed = Qt.MouseButton.NoButton if kind is QEvent.Type.MouseMove else button
@@ -150,129 +107,43 @@ def click(widget: OverlayWidget, position: QPointF, button=None) -> None:
     send_mouse(widget, QEvent.Type.MouseButtonRelease, position, button)
 
 
-@pytest.mark.parametrize(
-    ("icon_index", "expected_type"),
-    [(0, ResourceType.FOLDER), (1, ResourceType.FILE), (2, ResourceType.URL)],
-)
-def test_clicking_icon_reports_project_type_and_screen_position(
-    qtbot, widget, icon_index, expected_type
-):
-    widget.set_content([icons_row()], 0)
-    center = icon_center(widget, 0, icon_index)
+def test_clicking_row_reports_project(qtbot, widget):
+    widget.set_content(rows_with_ids("a", "b"), 0)
 
-    with qtbot.waitSignal(widget.resource_icon_clicked) as signal:
-        click(widget, center)
+    with qtbot.waitSignal(widget.row_clicked) as signal:
+        click(widget, QPointF(30, PADDING + ROW_HEIGHT + 2))
 
-    project_id, resource_type, position = signal.args
-    assert (project_id, resource_type) == ("p1", expected_type.value)
-    assert position == QPoint(int(center.x() + 1000), int(center.y() + 2000))
+    assert signal.args == ["b"]
 
 
-def test_clicking_icon_in_second_row_uses_that_row(qtbot, widget):
-    widget.set_content([icons_row("p1"), icons_row("p2")], 0)
+def test_right_button_on_row_is_not_a_click(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 0)
 
-    with qtbot.waitSignal(widget.resource_icon_clicked) as signal:
-        click(widget, icon_center(widget, 1, 0))
-
-    assert signal.args[0] == "p2"
+    with qtbot.assertNotEmitted(widget.row_clicked):
+        click(widget, QPointF(30, PADDING + 2), Qt.MouseButton.RightButton)
 
 
-def test_clicking_rest_of_row_does_nothing(qtbot, widget):
-    widget.set_content([icons_row()], 0)
+def test_press_and_release_on_different_rows_is_not_a_click(qtbot, widget):
+    widget.set_content(rows_with_ids("a", "b"), 0)
 
-    with qtbot.assertNotEmitted(widget.resource_icon_clicked):
-        click(widget, QPointF(PADDING + 20, PADDING + 10))
-        badge = widget._dday_rect(widget._rows[0], PADDING).center()
-        click(widget, badge)
-
-
-def test_right_button_on_icon_does_not_open_resource(qtbot, widget):
-    widget.set_content([icons_row()], 0)
-
-    with qtbot.assertNotEmitted(widget.resource_icon_clicked):
-        click(widget, icon_center(widget, 0, 0), Qt.MouseButton.RightButton)
+    with qtbot.assertNotEmitted(widget.row_clicked):
+        send_mouse(widget, QEvent.Type.MouseButtonPress, QPointF(30, PADDING + 2))
+        send_mouse(widget, QEvent.Type.MouseButtonRelease, QPointF(30, PADDING + ROW_HEIGHT + 2))
 
 
-def test_press_and_release_on_different_icons_does_nothing(qtbot, widget):
-    widget.set_content([icons_row()], 0)
+def test_click_on_more_line_does_nothing(qtbot, widget):
+    widget.set_content(rows_with_ids("a"), 3)
 
-    with qtbot.assertNotEmitted(widget.resource_icon_clicked):
-        send_mouse(widget, QEvent.Type.MouseButtonPress, icon_center(widget, 0, 0))
-        send_mouse(widget, QEvent.Type.MouseButtonRelease, icon_center(widget, 0, 1))
-
-
-def test_hover_sets_tooltip_and_cursor_and_leaving_clears_them(widget):
-    widget.set_content([icons_row()], 0)
-
-    send_mouse(widget, QEvent.Type.MouseMove, icon_center(widget, 0, 1))
-    assert widget.toolTip() == "파일 2개"
-    assert widget.cursor().shape() == Qt.CursorShape.PointingHandCursor
-
-    QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
-    assert widget.toolTip() == ""
-    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+    with qtbot.assertNotEmitted(widget.row_clicked):
+        click(widget, QPointF(30, PADDING + ROW_HEIGHT + 4))
 
 
-def test_mouse_moves_over_same_icon_repaint_only_once(widget, monkeypatch):
-    widget.set_content([icons_row()], 0)
-    repaints = []
-    monkeypatch.setattr(widget, "update", lambda: repaints.append(1))
-    center = icon_center(widget, 0, 0)
-
-    send_mouse(widget, QEvent.Type.MouseMove, center)
-    send_mouse(widget, QEvent.Type.MouseMove, QPointF(center.x() + 1, center.y()))
-    send_mouse(widget, QEvent.Type.MouseMove, QPointF(center.x() - 1, center.y()))
-    assert repaints == [1]
-
-    send_mouse(widget, QEvent.Type.MouseMove, QPointF(PADDING + 30, center.y()))
-    send_mouse(widget, QEvent.Type.MouseMove, QPointF(PADDING + 40, center.y()))
-    assert repaints == [1, 1]
-
-
-def test_new_content_clears_hover(widget):
-    widget.set_content([icons_row()], 0)
-    send_mouse(widget, QEvent.Type.MouseMove, icon_center(widget, 0, 0))
-
-    widget.set_content([], 0)
-
-    assert widget.toolTip() == ""
-
-
-def test_icons_sit_left_of_dday_and_do_not_overlap(widget):
-    widget.set_content([icons_row()], 0)
-    row = widget._rows[0]
-
-    rects = [rect for _, rect in widget._icon_rects(row, PADDING)]
-
-    badge = widget._dday_rect(row, PADDING)
-    assert rects[-1].right() <= badge.left()
-    assert rects[0].right() <= rects[1].left()
-    assert rects[1].right() <= rects[2].left()
-    assert rects[1].width() > rects[0].width()
-
-
-def test_long_label_and_all_icons_still_paint_inside_widget(widget):
-    icons = icons_row().icons
-    long_row = OverlayRow(
-        "가" * 100, "#4F7CFF", "나" * 100, "D-DAY 23시간 59분", Urgency.TODAY, "p", icons
-    )
-
-    widget.set_content([long_row], 0)
-
-    rects = [rect for _, rect in widget._icon_rects(long_row, PADDING)]
-    assert rects[0].left() > PADDING
-    assert not widget.grab().isNull()
-
-
-def test_icons_are_painted(widget):
-    no_icons = OverlayRow("가", "#4F7CFF", "", "D-2", Urgency.URGENT, "p")
-    widget.set_content([no_icons], 0)
-    before = widget.grab().toImage()
-
-    widget.set_content([icons_row()], 0)
-    after = widget.grab().toImage()
-
-    assert after != before
+def test_enter_and_leave_are_reported(qtbot, widget):
+    point = QPointF(5, 5)
+    with qtbot.waitSignal(widget.hover_entered):
+        QApplication.sendEvent(widget, QEnterEvent(point, point, point))
+    with qtbot.waitSignal(widget.hover_left):
+        QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
 
 
 def rows_with_ids(*ids: str) -> list[OverlayRow]:
