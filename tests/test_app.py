@@ -120,6 +120,7 @@ def controller(qapp):
     )
     yield app_controller
     app_controller.refresh_timer.stop()
+    app_controller.fullscreen_timer.stop()
     app_controller.tray.hide()
     app_controller.overlay.close()
     app_controller.overlay.deleteLater()
@@ -133,6 +134,7 @@ def test_menu_has_new_project_hide_and_quit(controller):
         theme.TEXT_HIDE_WIDGET,
         theme.TEXT_ALWAYS_ON_TOP,
         theme.TEXT_DDAY_SHOW_MINUTES,
+        theme.TEXT_HIDE_ON_FULLSCREEN,
         theme.TEXT_AUTOSTART,
         theme.TEXT_RESET_POSITION,
         theme.TEXT_QUIT,
@@ -671,6 +673,126 @@ def test_bad_saved_position_means_default_position(position):
 
 def test_valid_saved_position():
     assert position_from_settings({"screen": "A", "x": -5, "y": 7}) == QPoint(-5, 7)
+
+
+@pytest.fixture
+def fullscreen(monkeypatch):
+    state = {"active": False}
+    monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: state["active"])
+    return state
+
+
+def test_fullscreen_hides_widget_and_ending_it_brings_it_back(controller, fullscreen):
+    controller.start()
+
+    fullscreen["active"] = True
+    controller.fullscreen_timer.timeout.emit()
+    assert not controller.overlay.isVisible()
+
+    fullscreen["active"] = False
+    controller.fullscreen_timer.timeout.emit()
+    assert controller.overlay.isVisible()
+
+
+def test_widget_hidden_by_user_stays_hidden_after_fullscreen(controller, fullscreen):
+    controller.start()
+    controller.hide_widget()
+
+    fullscreen["active"] = True
+    controller.check_fullscreen()
+    fullscreen["active"] = False
+    controller.check_fullscreen()
+
+    assert not controller.overlay.isVisible()
+    assert controller.toggle_widget_action.text() == theme.TEXT_SHOW_WIDGET
+
+
+def test_user_can_call_widget_during_fullscreen_until_it_ends(controller, fullscreen):
+    controller.start()
+    fullscreen["active"] = True
+    controller.check_fullscreen()
+
+    controller.on_second_launch()
+    assert controller.overlay.isVisible()
+
+    controller.check_fullscreen()
+    assert controller.overlay.isVisible()
+
+    fullscreen["active"] = False
+    controller.check_fullscreen()
+    fullscreen["active"] = True
+    controller.check_fullscreen()
+    assert not controller.overlay.isVisible()
+
+
+def test_app_started_during_fullscreen_stays_hidden(controller, fullscreen):
+    fullscreen["active"] = True
+
+    controller.start()
+
+    assert not controller.overlay.isVisible()
+
+
+def test_fullscreen_timer_is_coarse_and_every_two_seconds(controller):
+    controller.start()
+
+    assert controller.fullscreen_timer.isActive()
+    assert controller.fullscreen_timer.interval() == 2_000
+    assert controller.fullscreen_timer.timerType() is Qt.TimerType.VeryCoarseTimer
+
+
+def test_no_fullscreen_polling_when_setting_is_off(qapp, fullscreen):
+    settings = Settings(hide_on_fullscreen=False, default_notify_offsets_hours=[])
+    controller = AppController(AppData(settings=settings))
+    fullscreen["active"] = True
+
+    controller.start()
+
+    assert not controller.fullscreen_timer.isActive()
+    assert controller.overlay.isVisible()
+    assert controller.hide_on_fullscreen_action.isChecked() is False
+    controller.refresh_timer.stop()
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_turning_setting_off_during_fullscreen_shows_widget_and_saves(controller, fullscreen):
+    controller.start()
+    fullscreen["active"] = True
+    controller.check_fullscreen()
+
+    controller.hide_on_fullscreen_action.trigger()
+
+    assert not controller.fullscreen_timer.isActive()
+    assert controller.overlay.isVisible()
+    assert storage.load().data.settings.hide_on_fullscreen is False
+
+
+def test_turning_setting_on_starts_checking_immediately(qapp, fullscreen):
+    settings = Settings(hide_on_fullscreen=False, default_notify_offsets_hours=[])
+    controller = AppController(AppData(settings=settings))
+    controller.start()
+    fullscreen["active"] = True
+
+    controller.hide_on_fullscreen_action.trigger()
+
+    assert controller.fullscreen_timer.isActive()
+    assert not controller.overlay.isVisible()
+    controller.fullscreen_timer.stop()
+    controller.refresh_timer.stop()
+    controller.tray.hide()
+    controller.overlay.deleteLater()
+
+
+def test_fullscreen_closes_open_panel(controller, fullscreen):
+    controller.start()
+    controller.shell.show_list(pinned=True)
+
+    fullscreen["active"] = True
+    controller.check_fullscreen()
+
+    assert controller.shell.panel is None
+    assert not controller.overlay.isVisible()
 
 
 def test_setting_actions_start_from_saved_values(qapp):

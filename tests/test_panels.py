@@ -58,6 +58,7 @@ def make_controller(qapp, cursor):
     yield make
     for controller in created:
         controller.refresh_timer.stop()
+        controller.fullscreen_timer.stop()
         controller.tray.hide()
         controller.shell.collapse()
         controller.overlay.deleteLater()

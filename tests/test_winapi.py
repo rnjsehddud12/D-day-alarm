@@ -2,6 +2,8 @@ import sys
 import winreg
 from pathlib import Path
 
+import pytest
+
 from dday_alarm import winapi
 
 
@@ -10,6 +12,38 @@ def read_registered_value() -> str:
         value, value_type = winreg.QueryValueEx(key, winapi.AUTOSTART_VALUE)
     assert value_type == winreg.REG_SZ
     return value
+
+
+REAL_IS_FULLSCREEN_ACTIVE = winapi.is_fullscreen_active
+
+
+def test_real_fullscreen_query_returns_a_bool_without_raising():
+    assert REAL_IS_FULLSCREEN_ACTIVE() in (True, False)
+
+
+@pytest.mark.parametrize(
+    ("result", "state", "expected"),
+    [
+        pytest.param(0, 1, False, id="not-present"),
+        pytest.param(0, 2, True, id="busy-fullscreen-app"),
+        pytest.param(0, 3, True, id="direct3d-fullscreen"),
+        pytest.param(0, 4, True, id="presentation-mode"),
+        pytest.param(0, 5, False, id="accepts-notifications"),
+        pytest.param(0, 6, False, id="quiet-time"),
+        pytest.param(0, 7, False, id="app-store-app"),
+        pytest.param(-2147024809, 2, False, id="call-failed"),
+    ],
+)
+def test_fullscreen_states(monkeypatch, result, state, expected):
+    class FakeShell32:
+        @staticmethod
+        def SHQueryUserNotificationState(pointer):
+            pointer._obj.value = state
+            return result
+
+    monkeypatch.setattr(winapi, "_shell32", lambda: FakeShell32)
+
+    assert REAL_IS_FULLSCREEN_ACTIVE() is expected
 
 
 def test_tests_never_use_the_real_run_key():

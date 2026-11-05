@@ -71,6 +71,7 @@ logger = logging.getLogger("dday_alarm")
 ProjectRowsOrDetail = tuple[ProjectRowView, ...] | DetailView | None
 
 REFRESH_INTERVAL_MS = 60_000
+FULLSCREEN_CHECK_MS = 2_000
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
 INSTANCE_CONNECT_TIMEOUT_MS = 1_000
 TRAY_ICON_SIZE = 64
@@ -220,6 +221,13 @@ class AppController(QObject):
             theme.TEXT_AUTOSTART, self, checkable=True, checked=winapi.is_autostart_enabled()
         )
         self.autostart_action.triggered.connect(self.set_autostart)
+        self.hide_on_fullscreen_action = QAction(
+            theme.TEXT_HIDE_ON_FULLSCREEN,
+            self,
+            checkable=True,
+            checked=data.settings.hide_on_fullscreen,
+        )
+        self.hide_on_fullscreen_action.triggered.connect(self.set_hide_on_fullscreen)
         self.reset_position_action = QAction(theme.TEXT_RESET_POSITION, self)
         self.reset_position_action.triggered.connect(self.reset_position)
         self.quit_action = QAction(theme.TEXT_QUIT, self)
@@ -232,6 +240,7 @@ class AppController(QObject):
         self.menu.addSeparator()
         self.menu.addAction(self.always_on_top_action)
         self.menu.addAction(self.dday_minutes_action)
+        self.menu.addAction(self.hide_on_fullscreen_action)
         self.menu.addAction(self.autostart_action)
         self.menu.addAction(self.reset_position_action)
         self.menu.addSeparator()
@@ -249,11 +258,23 @@ class AppController(QObject):
         self.refresh_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
         self.refresh_timer.timeout.connect(self.refresh)
 
+        # 숨기기 메뉴로 숨긴 것과 전체화면 때문에 숨은 것을 구분한다.
+        self._user_visible = True
+        self._fullscreen_active = False
+        self._show_over_fullscreen = False
+        self.fullscreen_timer = QTimer(self)
+        self.fullscreen_timer.setInterval(FULLSCREEN_CHECK_MS)
+        self.fullscreen_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
+        self.fullscreen_timer.timeout.connect(self.check_fullscreen)
+
     def start(self) -> None:
         self.refresh()
         self.tray.show()
         self.show_widget()
         self.refresh_timer.start()
+        if self._data.settings.hide_on_fullscreen:
+            self.fullscreen_timer.start()
+            self.check_fullscreen()
 
     def refresh(self) -> None:
         now = now_local()
@@ -435,12 +456,45 @@ class AppController(QObject):
             self._show_notice(theme.TEXT_OPEN_ALL_MISSING.format(count=missing), QCursor.pos())
 
     def show_widget(self) -> None:
+        self._user_visible = True
+        # 전체화면 중에 직접 불렀다면 그 전체화면이 끝날 때까지 보여준다.
+        self._show_over_fullscreen = self._fullscreen_active
         self.shell.set_visible(True)
         self.toggle_widget_action.setText(theme.TEXT_HIDE_WIDGET)
 
     def hide_widget(self) -> None:
+        self._user_visible = False
+        self._show_over_fullscreen = False
         self.shell.set_visible(False)
         self.toggle_widget_action.setText(theme.TEXT_SHOW_WIDGET)
+
+    def check_fullscreen(self) -> None:
+        active = winapi.is_fullscreen_active()
+        if active == self._fullscreen_active:
+            return
+        self._fullscreen_active = active
+        if not active:
+            self._show_over_fullscreen = False
+        self._apply_fullscreen_visibility()
+
+    def _apply_fullscreen_visibility(self) -> None:
+        if not self._user_visible or self._show_over_fullscreen:
+            return
+        visible = not self._fullscreen_active
+        if visible != self.shell.is_visible():
+            self.shell.set_visible(visible)
+
+    def set_hide_on_fullscreen(self, enabled: bool) -> None:
+        update_settings(self._data, hide_on_fullscreen=enabled)
+        if enabled:
+            self.fullscreen_timer.start()
+            self.check_fullscreen()
+        else:
+            self.fullscreen_timer.stop()
+            self._fullscreen_active = False
+            self._show_over_fullscreen = False
+            self._apply_fullscreen_visibility()
+        self._save()
 
     def toggle_widget(self) -> None:
         if self.shell.is_visible():

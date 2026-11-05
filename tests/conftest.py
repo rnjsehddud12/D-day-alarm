@@ -13,6 +13,12 @@ TEST_REGISTRY_ROOT = r"Software\DdayAlarmTests"
 
 
 @pytest.fixture(autouse=True)
+def not_fullscreen(monkeypatch):
+    """테스트를 돌리는 동안 사용자가 영상을 전체화면으로 봐도 결과가 달라지지 않게 한다."""
+    monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_autostart_key(monkeypatch):
     """모든 테스트가 임시 레지스트리 키만 쓰게 해서 실제 시작 프로그램 목록을 건드리지 않는다."""
     key = rf"{TEST_REGISTRY_ROOT}\{uuid.uuid4().hex}"

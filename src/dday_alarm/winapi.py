@@ -4,11 +4,27 @@ import ctypes
 import sys
 import winreg
 from ctypes import wintypes
+from functools import cache
 from pathlib import Path
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE = "DdayAlarm"
 ASFW_ANY = 0xFFFFFFFF
+# SHQueryUserNotificationState 결과: 전체화면 앱, Direct3D 전체화면, 프레젠테이션 모드
+QUNS_FULLSCREEN_STATES = (2, 3, 4)
+
+
+@cache
+def _shell32() -> ctypes.WinDLL:
+    # 2초마다 호출하므로 매번 만들지 않는다.
+    return ctypes.WinDLL("shell32")
+
+
+def is_fullscreen_active() -> bool:
+    """화면을 읽지 않고 OS가 알려주는 상태값으로만 판단한다."""
+    state = ctypes.c_int()
+    result = _shell32().SHQueryUserNotificationState(ctypes.byref(state))
+    return result == 0 and state.value in QUNS_FULLSCREEN_STATES
 
 
 def allow_foreground() -> None:

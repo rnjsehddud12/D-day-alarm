@@ -46,7 +46,7 @@
 - [x] 진행도 바 (steps / time, 프로젝트별 선택)
 - [x] hover 300ms 펼침 / 500ms 후 접힘, 클릭 시 상세 패널 고정, Esc·바깥 클릭으로 닫기. 구현 후 실제 창으로 자원 재측정 — SPEC §10
 - [ ] 마감 알림 (`notifier.py`): 기본 72h/24h/3h 전, 트레이 알림, 이미 보낸 알림은 다시 보내지 않음
-- [ ] 전체화면 자동 숨김 (`winapi.py`, SHQueryUserNotificationState)
+- [x] 전체화면 자동 숨김 (`winapi.py`, SHQueryUserNotificationState)
 - [x] 드래그로 위치 이동 + 저장, 모니터 변경 시 화면 안으로 재배치
 - [x] 프로젝트 "모두 열기"
 - [x] 모든 마일스톤 완료 시 "프로젝트 완료할까요?" 제안
