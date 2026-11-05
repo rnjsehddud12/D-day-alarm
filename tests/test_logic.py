@@ -1,0 +1,280 @@
+from datetime import UTC, datetime, timedelta, timezone
+
+import pytest
+
+from dday_alarm.logic import (
+    ALL_DONE_LABEL,
+    NO_DUE_LABEL,
+    Urgency,
+    current_milestone,
+    days_until,
+    dday_info,
+    dday_label,
+    sorted_active_projects,
+    urgency_for_days,
+)
+from dday_alarm.models import Milestone, Project, ProjectStatus
+
+KST = timezone(timedelta(hours=9))
+NOW = datetime(2026, 11, 4, 14, 20, tzinfo=KST)
+
+
+def at(month: int, day: int, hour: int = 23, minute: int = 59, second: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, minute, second, tzinfo=KST)
+
+
+def milestone(due: datetime, title: str = "단계", done: bool = False) -> Milestone:
+    return Milestone(title=title, due=due, done=done)
+
+
+def project(name: str = "프로젝트", *milestones: Milestone, **fields) -> Project:
+    return Project(name=name, color="#4F7CFF", milestones=list(milestones), **fields)
+
+
+def names(projects: list[Project]) -> list[str]:
+    return [item.name for item in projects]
+
+
+@pytest.mark.parametrize(
+    ("due", "now", "expected"),
+    [
+        pytest.param(at(11, 4), NOW, 0, id="same-day"),
+        pytest.param(at(11, 5), NOW, 1, id="tomorrow"),
+        pytest.param(at(11, 3), NOW, -1, id="yesterday"),
+        pytest.param(at(11, 5, 0, 0), at(11, 4, 23, 59, 59), 1, id="one-second-before-midnight"),
+        pytest.param(at(11, 4, 23, 59, 59), at(11, 4, 0, 0), 0, id="whole-day-is-still-zero"),
+        pytest.param(at(11, 4, 23, 59), at(11, 5, 0, 0), -1, id="one-minute-after-midnight"),
+        pytest.param(at(12, 1), at(11, 30), 1, id="month-boundary"),
+        pytest.param(
+            datetime(2027, 1, 1, 0, 0, tzinfo=KST), at(12, 31, 23, 0), 1, id="year-boundary"
+        ),
+        pytest.param(
+            datetime(2026, 11, 5, 0, 30, tzinfo=KST),
+            datetime(2026, 11, 4, 20, 0, tzinfo=UTC),
+            0,
+            id="due-converted-to-local-offset",
+        ),
+    ],
+)
+def test_days_until_uses_calendar_dates(due, now, expected):
+    assert days_until(due, now) == expected
+
+
+@pytest.mark.parametrize(
+    ("due", "now", "expected"),
+    [
+        pytest.param(at(11, 6, 17, 0), NOW, "D-2", id="future"),
+        pytest.param(at(11, 5, 0, 0), at(11, 4, 23, 59), "D-1", id="future-by-one-minute"),
+        pytest.param(at(11, 4, 17, 0), NOW, "D-DAY 17:00", id="today-time-left"),
+        pytest.param(at(11, 4, 14, 21), NOW, "D-DAY 14:21", id="today-one-minute-left"),
+        pytest.param(at(11, 4, 14, 20), NOW, "D-DAY", id="today-exactly-due"),
+        pytest.param(at(11, 4, 9, 0), NOW, "D-DAY", id="today-time-passed"),
+        pytest.param(at(11, 3, 23, 59), at(11, 4, 0, 0), "D+1", id="past-just-after-midnight"),
+        pytest.param(at(10, 25), NOW, "D+10", id="past"),
+        pytest.param(
+            datetime(2026, 11, 4, 8, 0, tzinfo=UTC), NOW, "D-DAY 17:00", id="time-in-local-offset"
+        ),
+    ],
+)
+def test_dday_label(due, now, expected):
+    assert dday_label(due, now) == expected
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        (-1, Urgency.OVERDUE),
+        (0, Urgency.TODAY),
+        (1, Urgency.URGENT),
+        (3, Urgency.URGENT),
+        (4, Urgency.SOON),
+        (7, Urgency.SOON),
+        (8, Urgency.CALM),
+        (365, Urgency.CALM),
+    ],
+)
+def test_urgency_thresholds(days, expected):
+    assert urgency_for_days(days) is expected
+
+
+def test_current_milestone_is_earliest_pending_regardless_of_list_order():
+    later = milestone(at(11, 20), "면접")
+    earlier = milestone(at(11, 10), "서류")
+
+    assert current_milestone(project("가", later, earlier)) is earlier
+
+
+def test_current_milestone_skips_done():
+    done = milestone(at(11, 1), "완료됨", done=True)
+    pending = milestone(at(11, 20), "남음")
+
+    assert current_milestone(project("가", done, pending)) is pending
+
+
+def test_current_milestone_prefers_overdue_over_upcoming():
+    upcoming = milestone(at(11, 20), "다음")
+    overdue = milestone(at(10, 1), "놓침")
+
+    assert current_milestone(project("가", upcoming, overdue)) is overdue
+
+
+def test_current_milestone_is_none_without_milestones_or_when_all_done():
+    assert current_milestone(project("가")) is None
+    assert current_milestone(project("가", milestone(at(11, 1), done=True))) is None
+
+
+def test_dday_info_for_upcoming_milestone():
+    target = milestone(at(11, 6, 17, 0), "시제품 시연")
+
+    info = dday_info(project("캡스톤", target), NOW)
+
+    assert info.milestone is target
+    assert info.days == 2
+    assert info.label == "D-2"
+    assert info.urgency is Urgency.URGENT
+
+
+def test_dday_info_today():
+    info = dday_info(project("가", milestone(at(11, 4, 23, 59))), NOW)
+
+    assert info.days == 0
+    assert info.label == "D-DAY 23:59"
+    assert info.urgency is Urgency.TODAY
+
+
+def test_dday_info_overdue():
+    info = dday_info(project("가", milestone(at(11, 1))), NOW)
+
+    assert info.days == -3
+    assert info.label == "D+3"
+    assert info.urgency is Urgency.OVERDUE
+
+
+def test_dday_info_done_milestone_in_the_past_is_not_overdue():
+    info = dday_info(
+        project("가", milestone(at(10, 1), done=True), milestone(at(11, 30))),
+        NOW,
+    )
+
+    assert info.urgency is Urgency.CALM
+    assert info.days == 26
+
+
+def test_dday_info_without_milestones():
+    info = dday_info(project("가"), NOW)
+
+    assert info == dday_info(project("나"), NOW)
+    assert info.milestone is None
+    assert info.days is None
+    assert info.label == NO_DUE_LABEL
+    assert info.urgency is Urgency.NONE
+
+
+def test_dday_info_when_all_milestones_done_suggests_completion():
+    info = dday_info(project("가", milestone(at(10, 1), done=True)), NOW)
+
+    assert info.milestone is None
+    assert info.label == ALL_DONE_LABEL
+    assert info.urgency is Urgency.NONE
+
+
+def test_sort_orders_by_current_due_then_no_due():
+    result = sorted_active_projects(
+        [
+            project("기한없음"),
+            project("나중", milestone(at(12, 1))),
+            project("지남", milestone(at(10, 1))),
+            project("곧", milestone(at(11, 5))),
+        ]
+    )
+
+    assert names(result) == ["지남", "곧", "나중", "기한없음"]
+
+
+def test_sort_puts_pinned_first_even_without_due():
+    result = sorted_active_projects(
+        [
+            project("급함", milestone(at(11, 4))),
+            project("고정-기한없음", pinned=True),
+            project("고정-나중", milestone(at(12, 1)), pinned=True),
+            project("고정-곧", milestone(at(11, 10)), pinned=True),
+        ]
+    )
+
+    assert names(result) == ["고정-곧", "고정-나중", "고정-기한없음", "급함"]
+
+
+def test_sort_uses_name_when_due_is_equal_or_missing():
+    same_due = at(11, 10, 17, 0)
+    result = sorted_active_projects(
+        [
+            project("다", milestone(same_due)),
+            project("가", milestone(same_due)),
+            project("나중B"),
+            project("나중a"),
+        ]
+    )
+
+    assert names(result) == ["가", "다", "나중a", "나중B"]
+
+
+def test_sort_uses_time_within_the_same_day():
+    result = sorted_active_projects(
+        [
+            project("저녁", milestone(at(11, 10, 18, 0))),
+            project("아침", milestone(at(11, 10, 9, 0))),
+        ]
+    )
+
+    assert names(result) == ["아침", "저녁"]
+
+
+def test_sort_compares_due_as_instants_across_offsets():
+    result = sorted_active_projects(
+        [
+            project("UTC 10시", milestone(datetime(2026, 11, 10, 10, 0, tzinfo=UTC))),
+            project("KST 18시", milestone(datetime(2026, 11, 10, 18, 0, tzinfo=KST))),
+        ]
+    )
+
+    assert names(result) == ["KST 18시", "UTC 10시"]
+
+
+def test_sort_uses_current_milestone_not_first_or_done_one():
+    result = sorted_active_projects(
+        [
+            project("가", milestone(at(10, 1), done=True), milestone(at(12, 1))),
+            project("나", milestone(at(11, 10))),
+        ]
+    )
+
+    assert names(result) == ["나", "가"]
+
+
+def test_sort_treats_all_done_like_no_due():
+    result = sorted_active_projects(
+        [
+            project("가-모두완료", milestone(at(10, 1), done=True)),
+            project("나-진행", milestone(at(12, 1))),
+            project("다-기한없음"),
+        ]
+    )
+
+    assert names(result) == ["나-진행", "가-모두완료", "다-기한없음"]
+
+
+def test_sort_excludes_inactive_and_keeps_input_unchanged():
+    items = [
+        project("끝남", milestone(at(11, 1)), status=ProjectStatus.DONE),
+        project("보관", milestone(at(11, 1)), status=ProjectStatus.ARCHIVED, pinned=True),
+        project("나중", milestone(at(12, 1))),
+        project("먼저", milestone(at(11, 5))),
+    ]
+    original = list(items)
+
+    assert names(sorted_active_projects(items)) == ["먼저", "나중"]
+    assert items == original
+
+
+def test_sort_handles_no_projects():
+    assert sorted_active_projects([]) == []

@@ -1,0 +1,97 @@
+"""D-day 계산, 현재 마일스톤, 정렬, 임박도. 규칙은 docs/SPEC.md §4 참고. Qt를 import하지 않는다.
+
+현재 시각은 항상 인자(now)로 받는다. 시계에 의존하지 않아야 경계값을 테스트할 수 있다.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from dday_alarm.models import Milestone, Project, ProjectStatus
+
+NO_DUE_LABEL = "기한 없음"
+ALL_DONE_LABEL = "완료 처리?"
+
+# 남은 일수가 이 값 이하이면 해당 단계다. 단계별 색상은 ui/theme.py가 정한다.
+URGENT_MAX_DAYS = 3
+SOON_MAX_DAYS = 7
+
+
+class Urgency(StrEnum):
+    NONE = "none"  # 현재 마일스톤 없음
+    CALM = "calm"  # 8일 이상
+    SOON = "soon"  # 4~7일
+    URGENT = "urgent"  # 1~3일
+    TODAY = "today"  # D-DAY
+    OVERDUE = "overdue"  # 지남
+
+
+@dataclass(frozen=True, slots=True)
+class DdayInfo:
+    """위젯 한 행에 필요한 마감 정보."""
+
+    milestone: Milestone | None
+    days: int | None
+    label: str
+    urgency: Urgency
+
+
+def days_until(due: datetime, now: datetime) -> int:
+    """달력 날짜 차이. 시각 차이가 아니므로 내일 00:00은 1분 뒤여도 1이다."""
+    return (due.astimezone(now.tzinfo).date() - now.date()).days
+
+
+def dday_label(due: datetime, now: datetime) -> str:
+    days = days_until(due, now)
+    if days > 0:
+        return f"D-{days}"
+    if days < 0:
+        return f"D+{-days}"
+    if due > now:
+        return f"D-DAY {due.astimezone(now.tzinfo):%H:%M}"
+    return "D-DAY"
+
+
+def urgency_for_days(days: int) -> Urgency:
+    if days < 0:
+        return Urgency.OVERDUE
+    if days == 0:
+        return Urgency.TODAY
+    if days <= URGENT_MAX_DAYS:
+        return Urgency.URGENT
+    if days <= SOON_MAX_DAYS:
+        return Urgency.SOON
+    return Urgency.CALM
+
+
+def current_milestone(project: Project) -> Milestone | None:
+    """미완료 중 due가 가장 이른 마일스톤. 지난 미완료 마일스톤이 있으면 자연히 그것이 된다."""
+    pending = (milestone for milestone in project.milestones if not milestone.done)
+    return min(pending, key=lambda milestone: milestone.due, default=None)
+
+
+def dday_info(project: Project, now: datetime) -> DdayInfo:
+    milestone = current_milestone(project)
+    if milestone is None:
+        label = ALL_DONE_LABEL if project.milestones else NO_DUE_LABEL
+        return DdayInfo(milestone=None, days=None, label=label, urgency=Urgency.NONE)
+    days = days_until(milestone.due, now)
+    return DdayInfo(
+        milestone=milestone,
+        days=days,
+        label=dday_label(milestone.due, now),
+        urgency=urgency_for_days(days),
+    )
+
+
+def sorted_active_projects(projects: Iterable[Project]) -> list[Project]:
+    """위젯 표시 순서: pinned → 현재 마일스톤 due → 기한 없음 → 이름순. active만 남긴다."""
+
+    def sort_key(project: Project) -> tuple:
+        milestone = current_milestone(project)
+        due_key = (1,) if milestone is None else (0, milestone.due)
+        return (not project.pinned, due_key, project.name.casefold())
+
+    active = (project for project in projects if project.status is ProjectStatus.ACTIVE)
+    return sorted(active, key=sort_key)
