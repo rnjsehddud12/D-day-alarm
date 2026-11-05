@@ -179,6 +179,7 @@ class WidgetShell(QObject):
         overlay.hover_entered.connect(self._on_overlay_entered)
         overlay.hover_left.connect(self._on_overlay_left)
         overlay.pressed.connect(self._on_overlay_pressed)
+        overlay.expand_requested.connect(lambda: self.show_list(pinned=True))
 
     @property
     def panel(self) -> PanelWindow | None:
@@ -211,6 +212,8 @@ class WidgetShell(QObject):
             self.collapse()
 
     def _on_overlay_entered(self) -> None:
+        if not self._overlay.expands_on_hover:
+            return
         if self._ignore_hover_until_leave or not self._has_rows():
             return
         if self.mode is Mode.COLLAPSED:
@@ -321,9 +324,7 @@ class WidgetShell(QObject):
 
     def _show_content(self, content: QWidget, activate: bool) -> None:
         if self._panel is None:
-            self._panel = PanelWindow(
-                self._opacity, self._always_on_top, getattr(self._overlay, "flush_right", False)
-            )
+            self._panel = PanelWindow(self._opacity, self._always_on_top, self._overlay.flush_right)
             self._panel.hover_entered.connect(self._on_panel_entered)
             self._panel.hover_left.connect(self._on_panel_left)
             self._panel.deactivated.connect(self._on_panel_deactivated)

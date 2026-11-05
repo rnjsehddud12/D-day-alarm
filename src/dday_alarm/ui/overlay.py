@@ -69,12 +69,15 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
 
 
 class OverlayWidget(QWidget):
+    expands_on_hover = True  # 가장자리 숨김은 클릭으로만 펼친다.
+    flush_right = False  # 패널을 화면 가장자리에 붙일지
     row_context_requested = Signal(str, QPoint)  # 프로젝트 id, 화면 좌표
     row_clicked = Signal(str)  # 프로젝트 id
     hover_entered = Signal()
     hover_left = Signal()
     pressed = Signal()  # 누르는 동안 호버로 펼쳐지면 드래그와 클릭을 방해한다.
     moved = Signal(QPoint)  # 드래그가 끝난 위치
+    expand_requested = Signal()  # 클릭으로 펼치는 표시 방식에서 쓴다.
     new_project_requested = Signal()  # 빈 상태를 클릭했을 때
     background_context_requested = Signal(QPoint)  # 행이 아닌 곳을 우클릭했을 때, 화면 좌표
 

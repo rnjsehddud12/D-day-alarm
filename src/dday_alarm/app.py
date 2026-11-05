@@ -51,6 +51,7 @@ from dday_alarm.logic import (
 )
 from dday_alarm.models import (
     AppData,
+    DisplayMode,
     ProgressMode,
     Project,
     ProjectStatus,
@@ -61,6 +62,7 @@ from dday_alarm.models import (
 from dday_alarm.notifier import notification_body, take_due_notifications
 from dday_alarm.ui import theme
 from dday_alarm.ui.detail_panel import DetailPanel
+from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
@@ -152,6 +154,11 @@ def position_from_settings(position: dict | None) -> QPoint | None:
     return QPoint(x, y)
 
 
+def edge_y_from_settings(position: dict | None) -> int | None:
+    value = position.get("edge_y") if position else None
+    return value if type(value) is int else None
+
+
 def create_tray_icon() -> QIcon:
     pixmap = QPixmap(TRAY_ICON_SIZE, TRAY_ICON_SIZE)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -177,30 +184,10 @@ class AppController(QObject):
         super().__init__(parent)
         self._data = data
         self._project_dialog: ProjectDialog | None = None
-        self.overlay = OverlayWidget(data.settings.opacity, data.settings.always_on_top)
-        self.overlay.row_context_requested.connect(self._show_row_menu)
-        self.overlay.row_clicked.connect(self.open_detail)
-        self.overlay.new_project_requested.connect(self.open_new_project)
-        self.overlay.background_context_requested.connect(self._show_background_menu)
-        self.overlay.moved.connect(self._on_overlay_moved)
-        self.overlay.set_custom_position(position_from_settings(data.settings.position))
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
         self._shown_view: ProjectRowsOrDetail = None
-        self.shell = WidgetShell(
-            self.overlay,
-            self._build_list,
-            self._build_detail,
-            hover_expand_ms=data.settings.hover_expand_ms,
-            collapse_delay_ms=data.settings.collapse_delay_ms,
-            opacity=data.settings.opacity,
-            always_on_top=data.settings.always_on_top,
-            has_rows=lambda: bool(sorted_active_projects(self._data.projects)),
-            has_selection=lambda: bool(self._selected),
-            parent=self,
-        )
-        self.shell.closed.connect(self._selected.clear)
-        self.shell.escape_pressed.connect(self._on_escape)
+        self._build_collapsed_view()
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
@@ -222,6 +209,13 @@ class AppController(QObject):
             theme.TEXT_AUTOSTART, self, checkable=True, checked=winapi.is_autostart_enabled()
         )
         self.autostart_action.triggered.connect(self.set_autostart)
+        self.edge_mode_action = QAction(
+            theme.TEXT_EDGE_MODE,
+            self,
+            checkable=True,
+            checked=data.settings.display_mode is DisplayMode.EDGE,
+        )
+        self.edge_mode_action.triggered.connect(self.set_edge_mode)
         self.hide_on_fullscreen_action = QAction(
             theme.TEXT_HIDE_ON_FULLSCREEN,
             self,
@@ -239,6 +233,7 @@ class AppController(QObject):
         self.menu.addAction(self.new_project_action)
         self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
+        self.menu.addAction(self.edge_mode_action)
         self.menu.addAction(self.always_on_top_action)
         self.menu.addAction(self.dday_minutes_action)
         self.menu.addAction(self.hide_on_fullscreen_action)
@@ -269,6 +264,53 @@ class AppController(QObject):
         self.fullscreen_timer.setInterval(FULLSCREEN_CHECK_MS)
         self.fullscreen_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
         self.fullscreen_timer.timeout.connect(self.check_fullscreen)
+
+    def _build_collapsed_view(self) -> None:
+        """표시 방식에 맞는 접힌 위젯과 셸을 만든다."""
+        settings = self._data.settings
+        if settings.display_mode is DisplayMode.EDGE:
+            self.overlay = EdgeWidget(
+                settings.opacity, settings.always_on_top, settings.collapse_delay_ms
+            )
+            edge_y = edge_y_from_settings(settings.position)
+            custom = None if edge_y is None else QPoint(0, edge_y)
+        else:
+            self.overlay = OverlayWidget(settings.opacity, settings.always_on_top)
+            custom = position_from_settings(settings.position)
+        self.overlay.row_context_requested.connect(self._show_row_menu)
+        self.overlay.row_clicked.connect(self.open_detail)
+        self.overlay.new_project_requested.connect(self.open_new_project)
+        self.overlay.background_context_requested.connect(self._show_background_menu)
+        self.overlay.moved.connect(self._on_overlay_moved)
+        self.overlay.set_custom_position(custom)
+        self.shell = WidgetShell(
+            self.overlay,
+            self._build_list,
+            self._build_detail,
+            hover_expand_ms=settings.hover_expand_ms,
+            collapse_delay_ms=settings.collapse_delay_ms,
+            opacity=settings.opacity,
+            always_on_top=settings.always_on_top,
+            has_rows=lambda: bool(sorted_active_projects(self._data.projects)),
+            has_selection=lambda: bool(self._selected),
+            parent=self,
+        )
+        self.shell.closed.connect(self._selected.clear)
+        self.shell.escape_pressed.connect(self._on_escape)
+
+    def set_edge_mode(self, enabled: bool) -> None:
+        mode = DisplayMode.EDGE if enabled else DisplayMode.FLOATING
+        update_settings(self._data, display_mode=mode)
+        was_visible = self.shell.is_visible()
+        old_overlay, old_shell = self.overlay, self.shell
+        old_shell.collapse()
+        old_overlay.hide()
+        old_overlay.deleteLater()
+        old_shell.deleteLater()
+        self._build_collapsed_view()
+        self.overlay.set_content(*overlay_rows(self._data, now_local()))
+        self.shell.set_visible(was_visible)
+        self._save()
 
     def start(self) -> None:
         # 알림은 트레이 아이콘이 보여야 뜨므로 먼저 띄운다.
@@ -654,15 +696,19 @@ class AppController(QObject):
         self._save()
 
     def _on_overlay_moved(self, position: QPoint) -> None:
-        screen = QGuiApplication.screenAt(position)
-        update_settings(
-            self._data,
-            position={
+        current = self._data.settings.position or {}
+        if self._data.settings.display_mode is DisplayMode.EDGE:
+            # 떠 있는 위젯의 위치와 따로 기억해서 표시 방식을 바꿔도 잃지 않는다.
+            updated = {**current, "edge_y": position.y()}
+        else:
+            screen = QGuiApplication.screenAt(position)
+            updated = {
+                **current,
                 "screen": screen.name() if screen else "",
                 "x": position.x(),
                 "y": position.y(),
-            },
-        )
+            }
+        update_settings(self._data, position=updated)
         self._save()
 
     def reset_position(self) -> None:

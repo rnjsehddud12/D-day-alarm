@@ -135,6 +135,7 @@ def test_menu_has_new_project_hide_and_quit(controller):
     assert texts == [
         theme.TEXT_NEW_PROJECT,
         theme.TEXT_HIDE_WIDGET,
+        theme.TEXT_EDGE_MODE,
         theme.TEXT_ALWAYS_ON_TOP,
         theme.TEXT_DDAY_SHOW_MINUTES,
         theme.TEXT_HIDE_ON_FULLSCREEN,
