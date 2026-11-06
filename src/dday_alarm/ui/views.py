@@ -83,6 +83,40 @@ class DetailView:
     resources: tuple[ResourceView, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class StoredRowView:
+    project_id: str
+    name: str
+    color: str
+    status_text: str
+    detail: str
+
+
+def stored_rows(data: AppData, now: datetime) -> tuple[StoredRowView, ...]:
+    rows = []
+    for project in stored_projects(data.projects):
+        if project.status is ProjectStatus.DONE:
+            status = theme.TEXT_STATUS_DONE
+            if project.completed_at is not None:
+                status = f"{status} · {format_day(project.completed_at, now)}"
+        else:
+            status = theme.TEXT_STATUS_ARCHIVED
+        milestones = sorted_milestones(project)
+        detail = (
+            theme.TEXT_LAST_DUE.format(due=format_due(milestones[-1].due, now))
+            if milestones
+            else theme.TEXT_NO_DUE_LINE
+        )
+        rows.append(StoredRowView(project.id, project.name, project.color, status, detail))
+    return tuple(rows)
+
+
+def format_day(moment: datetime, now: datetime) -> str:
+    local = moment.astimezone(now.tzinfo)
+    year = f"{local.year}년 " if local.year != now.year else ""
+    return f"{year}{local.month}월 {local.day}일"
+
+
 def dday_text(info: DdayInfo) -> str:
     if info.urgency is Urgency.OVERDUE:
         return f"{info.label} {theme.TEXT_OVERDUE_SUFFIX}"

@@ -223,6 +223,27 @@ def archive_project(project: Project) -> None:
     project.status = ProjectStatus.ARCHIVED
 
 
+def restore_project(project: Project) -> None:
+    """보관함에서 꺼낸다. 완료 시각도 지워서 다시 진행 중인 프로젝트가 된다."""
+    project.status = ProjectStatus.ACTIVE
+    project.completed_at = None
+
+
+def stored_projects(projects: Iterable[Project]) -> list[Project]:
+    """보관함에 보일 프로젝트: 완료와 보관. 최근에 완료한 것부터, 보관은 그 뒤에 이름순."""
+    stored = [project for project in projects if project.status is not ProjectStatus.ACTIVE]
+
+    def sort_key(project: Project) -> tuple:
+        completed = project.completed_at
+        return (
+            completed is None,
+            -completed.timestamp() if completed else 0,
+            project.name.casefold(),
+        )
+
+    return sorted(stored, key=sort_key)
+
+
 def _clean_name(name: str) -> str:
     cleaned = name.strip()
     if not cleaned:

@@ -42,6 +42,7 @@ from dday_alarm.logic import (
     delete_project,
     find_project,
     resources_by_type,
+    restore_project,
     set_milestone_done,
     set_pinned,
     set_progress_mode,
@@ -61,13 +62,14 @@ from dday_alarm.models import (
 )
 from dday_alarm.notifier import notification_body, take_due_notifications
 from dday_alarm.ui import theme
+from dday_alarm.ui.archive_dialog import ArchiveDialog
 from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
 from dday_alarm.ui.shell import Mode, WidgetShell
-from dday_alarm.ui.views import DetailView, ProjectRowView, detail_view, list_rows
+from dday_alarm.ui.views import DetailView, ProjectRowView, detail_view, list_rows, stored_rows
 
 logger = logging.getLogger("dday_alarm")
 
@@ -184,6 +186,7 @@ class AppController(QObject):
         super().__init__(parent)
         self._data = data
         self._project_dialog: ProjectDialog | None = None
+        self._archive_dialog: ArchiveDialog | None = None
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
         self._shown_view: ProjectRowsOrDetail = None
@@ -191,6 +194,8 @@ class AppController(QObject):
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
+        self.archive_action = QAction(theme.TEXT_ARCHIVE_TITLE, self)
+        self.archive_action.triggered.connect(self.open_archive)
         self.toggle_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self)
         self.toggle_widget_action.triggered.connect(self.toggle_widget)
         # 설정 창이 생기기 전까지 트레이 메뉴에서 바꾼다 (ROADMAP v0.3).
@@ -231,6 +236,7 @@ class AppController(QObject):
         # setContextMenu는 소유권을 가져가지 않으므로 참조를 유지한다.
         self.menu = QMenu()
         self.menu.addAction(self.new_project_action)
+        self.menu.addAction(self.archive_action)
         self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
         self.menu.addAction(self.edge_mode_action)
@@ -619,8 +625,42 @@ class AppController(QObject):
     def _show_background_menu(self, position: QPoint) -> None:
         menu = QMenu()
         menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
+        menu.addAction(theme.TEXT_ARCHIVE_TITLE, self.open_archive)
         menu.exec(position)
         menu.deleteLater()
+
+    def open_archive(self) -> None:
+        if self._archive_dialog is not None:
+            self._archive_dialog.activateWindow()
+            return
+        dialog = ArchiveDialog(stored_rows(self._data, now_local()))
+        dialog.restore_requested.connect(self.restore_from_archive)
+        dialog.delete_requested.connect(self.delete_from_archive)
+        self._archive_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._archive_dialog = None
+            dialog.deleteLater()
+
+    def restore_from_archive(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            restore_project(project)
+            self._after_archive_change()
+
+    def delete_from_archive(self, project_id: str) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None and self._ask_delete(
+            theme.TEXT_DELETE_CONFIRM.format(name=project.name)
+        ):
+            delete_project(self._data, project_id)
+            self._after_archive_change()
+
+    def _after_archive_change(self) -> None:
+        self._after_data_change()
+        if self._archive_dialog is not None:
+            self._archive_dialog.set_rows(stored_rows(self._data, now_local()))
 
     def open_resources(self, project_id: str, resource_type: str, position: QPoint) -> None:
         """같은 종류가 하나면 바로 열고, 여러 개면 고르게 한다."""
