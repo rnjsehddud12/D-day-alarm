@@ -24,7 +24,10 @@ def test_builtin_templates_match_spec():
     assert [template.name for template in templates.values()] == [
         "채용 전형",
         "반도체/전자 직무",
+        "전공 시험",
+        "교양 시험",
         "자격증 시험",
+        "과제",
         "팀 프로젝트",
     ]
     job = templates["job"]
@@ -37,6 +40,15 @@ def test_builtin_templates_match_spec():
         "최종 발표",
     ]
     assert templates["exam"].category is Category.EXAM
+    assert templates["exam_major"].category is Category.EXAM
+    assert templates["exam_general"].category is Category.EXAM
+    assert templates["exam_major"].steps[-1].title == "시험일"
+    assert templates["assignment"].category is Category.STUDY
+    assert [step.title for step in templates["assignment"].steps] == [
+        "과제 확인",
+        "초안 완성",
+        "제출",
+    ]
 
 
 @pytest.mark.parametrize("template", load_templates(), ids=lambda t: t.id)
@@ -70,7 +82,7 @@ def test_user_templates_are_added_and_can_replace_builtin(tmp_path):
     assert templates["mine"].category is Category.GENERAL
     assert templates["mine"].steps == (TemplateStep("하나", MilestoneKind.GOAL, 0),)
     assert templates["team"].name == "팀플 (내 버전)"
-    assert len(templates) == 5
+    assert len(templates) == len(load_templates()) + 1
 
 
 @pytest.mark.parametrize(
@@ -89,7 +101,7 @@ def test_user_templates_are_added_and_can_replace_builtin(tmp_path):
 def test_broken_user_file_is_ignored_and_builtins_remain(tmp_path, content):
     write_user_templates(tmp_path, content)
 
-    assert len(load_templates(tmp_path)) == 4
+    assert load_templates(tmp_path) == load_templates()
 
 
 def test_user_file_with_bom_from_notepad_works(tmp_path):
@@ -135,7 +147,7 @@ def test_new_project_dialog_offers_templates_with_none_first(dialog):
     names = [combo.itemText(index) for index in range(combo.count())]
 
     assert names[0] == theme.TEXT_NO_TEMPLATE
-    assert names[1:] == ["채용 전형", "반도체/전자 직무", "자격증 시험", "팀 프로젝트"]
+    assert names[1:] == [template.name for template in load_templates()]
     assert len(dialog.milestone_rows) == 1
 
 

@@ -24,6 +24,27 @@
     ]
   },
   {
+    "id": "exam_major",
+    "name": "전공 시험",
+    "category": "exam",
+    "steps": [
+      {"title": "공부 시작", "kind": "start", "offset_days": 0},
+      {"title": "개념 정리", "kind": "waypoint", "offset_days": 7},
+      {"title": "연습문제/기출 풀이", "kind": "waypoint", "offset_days": 14},
+      {"title": "시험일", "kind": "goal", "offset_days": 21}
+    ]
+  },
+  {
+    "id": "exam_general",
+    "name": "교양 시험",
+    "category": "exam",
+    "steps": [
+      {"title": "공부 시작", "kind": "start", "offset_days": 0},
+      {"title": "요약 정리", "kind": "waypoint", "offset_days": 5},
+      {"title": "시험일", "kind": "goal", "offset_days": 10}
+    ]
+  },
+  {
     "id": "exam",
     "name": "자격증 시험",
     "category": "exam",
@@ -32,6 +53,16 @@
       {"title": "접수 마감", "kind": "waypoint", "offset_days": 7},
       {"title": "시험일", "kind": "waypoint", "offset_days": 30},
       {"title": "결과 발표", "kind": "goal", "offset_days": 60}
+    ]
+  },
+  {
+    "id": "assignment",
+    "name": "과제",
+    "category": "study",
+    "steps": [
+      {"title": "과제 확인", "kind": "start", "offset_days": 0},
+      {"title": "초안 완성", "kind": "waypoint", "offset_days": 4},
+      {"title": "제출", "kind": "goal", "offset_days": 7}
     ]
   },
   {
