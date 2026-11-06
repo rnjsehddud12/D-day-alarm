@@ -36,6 +36,7 @@ from dday_alarm.logic import (
     ProjectInput,
     add_project,
     archive_project,
+    attach_resources,
     complete_current_milestone,
     complete_project,
     dday_info,
@@ -292,6 +293,7 @@ class AppController(QObject):
         self.overlay.new_project_requested.connect(self.open_new_project)
         self.overlay.background_context_requested.connect(self._show_background_menu)
         self.overlay.moved.connect(self._on_overlay_moved)
+        self.overlay.items_dropped.connect(self.attach_dropped)
         self.overlay.set_custom_position(custom)
         self.shell = WidgetShell(
             self.overlay,
@@ -383,6 +385,7 @@ class AppController(QObject):
         content.project_clicked.connect(self.open_detail)
         content.project_context_requested.connect(self._show_row_menu)
         content.resource_clicked.connect(self.open_resources)
+        content.resources_dropped.connect(self.attach_dropped)
         content.new_project_clicked.connect(self.open_new_project)
         content.selection_toggled.connect(self.set_selected)
         content.select_all_clicked.connect(self.select_all)
@@ -404,6 +407,9 @@ class AppController(QObject):
         content.milestone_clicked.connect(lambda m: self.toggle_milestone(project_id, m))
         content.resource_clicked.connect(lambda r, pos: self.open_one_resource(project_id, r, pos))
         content.open_all_clicked.connect(lambda: self.open_all_resources(project_id))
+        content.items_dropped.connect(
+            lambda items, pos: self.attach_dropped(project_id, items, pos)
+        )
         content.edit_clicked.connect(lambda: self.open_edit_project(project_id))
         content.complete_clicked.connect(lambda: self.mark_project_done(project_id))
         content.archive_clicked.connect(lambda: self.archive(project_id))
@@ -718,6 +724,38 @@ class AppController(QObject):
         self._after_data_change()
         if self._archive_dialog is not None:
             self._archive_dialog.set_rows(stored_rows(self._data, now_local()))
+
+    def attach_dropped(self, project_id: str, items: list, position: QPoint) -> None:
+        """행에 놓았으면 그 프로젝트에, 아니면 어느 프로젝트에 연결할지 묻는다."""
+        project = find_project(self._data, project_id) if project_id else None
+        if project is None or project.status is not ProjectStatus.ACTIVE:
+            project = self._choose_drop_target(position)
+            if project is None:
+                return
+        added = attach_resources(project, items)
+        if added:
+            self._after_data_change()
+            text = theme.TEXT_DROP_ADDED.format(name=project.name, count=added)
+        else:
+            text = theme.TEXT_DROP_ALREADY
+        self._show_notice(text, position)
+
+    def _choose_drop_target(self, position: QPoint) -> Project | None:
+        projects = sorted_active_projects(self._data.projects)
+        if not projects:
+            self._show_notice(theme.TEXT_DROP_NO_PROJECT, position)
+            return None
+        menu = QMenu()
+        menu.addAction(theme.TEXT_DROP_CHOOSE).setEnabled(False)
+        menu.addSeparator()
+        for project in projects:
+            menu.addAction(project.name).setData(project.id)
+        # exec()의 반환값은 마우스로 고를 때만 확실하므로 고른 항목을 신호로 받는다.
+        chosen: list[QAction] = []
+        menu.triggered.connect(chosen.append)
+        menu.exec(position)
+        menu.deleteLater()
+        return find_project(self._data, chosen[0].data()) if chosen else None
 
     def open_resources(self, project_id: str, resource_type: str, position: QPoint) -> None:
         """같은 종류가 하나면 바로 열고, 여러 개면 고르게 한다."""

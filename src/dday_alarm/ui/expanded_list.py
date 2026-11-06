@@ -3,10 +3,11 @@
 from collections.abc import Collection
 
 from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from dday_alarm.ui import theme
+from dday_alarm.ui.drop import dropped_items
 from dday_alarm.ui.views import ProjectRowView
 from dday_alarm.ui.widgets import (
     ICON_PLUS,
@@ -36,10 +37,13 @@ def make_dot(color: str, size: int = DOT_SIZE) -> QWidget:
 class ProjectRow(ClickableFrame):
     selection_toggled = Signal(bool)
     resource_clicked = Signal(str, QPoint)
+    items_dropped = Signal(list, QPoint)
 
     def __init__(self, view: ProjectRowView, selected: bool) -> None:
         super().__init__(selected)
         self.view = view
+        # 자식 위젯은 놓기를 받지 않으므로 행 어디에 놓아도 행이 받는다.
+        self.setAcceptDrops(True)
         self.select_box = SelectBox(selected, theme.TEXT_SELECT_PROJECT.format(name=view.name))
         self.select_box.toggled.connect(self.selection_toggled)
 
@@ -80,6 +84,23 @@ class ProjectRow(ClickableFrame):
         layout.addWidget(self.select_box, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(body, 1)
 
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if dropped_items(event.mimeData()):
+            event.acceptProposedAction()
+            self.set_drop_target(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, _event: QDragLeaveEvent) -> None:
+        self.set_drop_target(False)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        self.set_drop_target(False)
+        items = dropped_items(event.mimeData())
+        if items:
+            event.acceptProposedAction()
+            self.items_dropped.emit(items, self.mapToGlobal(event.position().toPoint()))
+
     def _on_icon_clicked(self, button: IconButton) -> None:
         center = button.rect().center()
         self.resource_clicked.emit(button.property("resource_type"), button.mapToGlobal(center))
@@ -89,6 +110,7 @@ class ExpandedList(QWidget):
     project_clicked = Signal(str)
     project_context_requested = Signal(str, QPoint)
     resource_clicked = Signal(str, str, QPoint)
+    resources_dropped = Signal(str, list, QPoint)
     new_project_clicked = Signal()
     selection_toggled = Signal(str, bool)
     select_all_clicked = Signal()
@@ -168,6 +190,9 @@ class ExpandedList(QWidget):
         )
         row.resource_clicked.connect(
             lambda kind, position: self.resource_clicked.emit(project_id, kind, position)
+        )
+        row.items_dropped.connect(
+            lambda items, position: self.resources_dropped.emit(project_id, items, position)
         )
         self.row_widgets.append(row)
         return row

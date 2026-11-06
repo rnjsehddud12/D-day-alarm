@@ -1,7 +1,7 @@
 """프로젝트 상세 패널. 열 때 만들고 닫으면 없앤다."""
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
     QFrame,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from dday_alarm.models import ProgressMode, ResourceType
 from dday_alarm.ui import theme
+from dday_alarm.ui.drop import dropped_items
 from dday_alarm.ui.expanded_list import make_dot
 from dday_alarm.ui.views import DetailView, MilestoneView, ResourceView
 from dday_alarm.ui.widgets import (
@@ -174,10 +175,13 @@ class DetailPanel(QWidget):
     complete_clicked = Signal()
     archive_clicked = Signal()
     delete_clicked = Signal()
+    items_dropped = Signal(list, QPoint)
 
     def __init__(self, view: DetailView) -> None:
         super().__init__()
         self.view = view
+        # 패널 어디에 놓아도 이 프로젝트에 연결한다.
+        self.setAcceptDrops(True)
         container = QWidget()
         body = QVBoxLayout(container)
         body.setContentsMargins(12, 2, 12, 8)
@@ -200,6 +204,18 @@ class DetailPanel(QWidget):
         layout.addWidget(self.scroll, 1)
         layout.addWidget(_divider())
         layout.addLayout(self._build_actions())
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if dropped_items(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        items = dropped_items(event.mimeData())
+        if items:
+            event.acceptProposedAction()
+            self.items_dropped.emit(items, self.mapToGlobal(event.position().toPoint()))
 
     def _build_header(self) -> QHBoxLayout:
         self.back_button = IconButton(ICON_BACK, theme.TEXT_BACK_TO_LIST)

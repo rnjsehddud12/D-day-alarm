@@ -321,6 +321,10 @@ def normalize_url(text: str) -> str | None:
     # mailto:a@b.com을 잘못 받아들이지 않고, 접속지를 속이는 a.com@b.com 형태도 막는다.
     if "@" in parts.netloc:
         return None
+    # 끌어온 글자나 오타("글자", "example")를 링크로 만들지 않는다. IPv6 주소에는 ':'가 있다.
+    host = parts.hostname
+    if host != "localhost" and "." not in host and ":" not in host:
+        return None
     return candidate
 
 
@@ -331,6 +335,19 @@ def default_resource_label(resource_type: ResourceType, target: str) -> str:
         return urlsplit(target).hostname or target
     # C:\ 같은 드라이브 루트는 이름이 비어 있다.
     return PureWindowsPath(target).name or target
+
+
+def attach_resources(project: Project, items: Iterable[tuple[ResourceType, str]]) -> int:
+    """끌어다 놓은 항목을 연결한다. 이미 연결된 것은 건너뛰고 새로 연결한 개수를 돌려준다."""
+    existing = {(resource.type, resource.target) for resource in project.resources}
+    added = 0
+    for resource_type, target in items:
+        if (resource_type, target) in existing:
+            continue
+        project.resources.append(new_resource(resource_type, target))
+        existing.add((resource_type, target))
+        added += 1
+    return added
 
 
 def new_resource(resource_type: ResourceType, target: str, label: str = "") -> Resource:

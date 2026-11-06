@@ -297,16 +297,24 @@ class ClickableFrame(QFrame):
         super().__init__()
         self._selected = selected
         self._pressed = False
+        self._drop_target = False
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def set_drop_target(self, active: bool) -> None:
+        """끌어온 항목을 놓을 곳임을 보여준다."""
+        if active != self._drop_target:
+            self._drop_target = active
+            self.update()
+
     def paintEvent(self, _event: QPaintEvent) -> None:
-        if not self._selected and not self.underMouse():
+        if not self._selected and not self._drop_target and not self.underMouse():
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        rgba = theme.PANEL_ROW_SELECTED_RGBA if self._selected else theme.PANEL_ROW_HOVER_RGBA
+        highlighted = self._selected or self._drop_target
+        rgba = theme.PANEL_ROW_SELECTED_RGBA if highlighted else theme.PANEL_ROW_HOVER_RGBA
         painter.setBrush(QColor(*rgba))
         painter.drawRoundedRect(self.rect(), 9, 9)
 

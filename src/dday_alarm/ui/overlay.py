@@ -11,6 +11,10 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -24,6 +28,7 @@ from PySide6.QtWidgets import QWidget
 from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, Urgency, dday_info, sorted_active_projects
 from dday_alarm.models import AppData
 from dday_alarm.ui import theme
+from dday_alarm.ui.drop import dropped_items
 from dday_alarm.ui.views import dday_text
 
 SCREEN_MARGIN = 16
@@ -81,6 +86,7 @@ class OverlayWidget(QWidget):
     pressed = Signal()  # 누르는 동안 호버로 펼쳐지면 드래그와 클릭을 방해한다.
     moved = Signal(QPoint)  # 드래그가 끝난 위치
     expand_requested = Signal()  # 클릭으로 펼치는 표시 방식에서 쓴다.
+    items_dropped = Signal(str, list, QPoint)  # 프로젝트 id(행이 아니면 ""), 항목, 화면 좌표
     new_project_requested = Signal()  # 빈 상태를 클릭했을 때
     background_context_requested = Signal(QPoint)  # 행이 아닌 곳을 우클릭했을 때, 화면 좌표
 
@@ -99,6 +105,8 @@ class OverlayWidget(QWidget):
         self._rows: list[OverlayRow] = []
         self._more_count = 0
         self._pressed_row: int | None = None
+        self._drop_row: int | None = None
+        self.setAcceptDrops(True)
         self._custom_position: QPoint | None = None
         self._dragging = False
         self._drag_start_global: QPoint | None = None
@@ -280,6 +288,41 @@ class OverlayWidget(QWidget):
         ):
             self.row_clicked.emit(self._rows[pressed_row].project_id)
 
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if dropped_items(event.mimeData()):
+            event.acceptProposedAction()
+            self._set_drop_row(self._row_index_at(int(event.position().y())))
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        event.acceptProposedAction()
+        self._set_drop_row(self._row_index_at(int(event.position().y())))
+
+    def dragLeaveEvent(self, _event: QDragLeaveEvent) -> None:
+        self._set_drop_row(None)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        index = self._row_index_at(int(event.position().y()))
+        self._set_drop_row(None)
+        items = dropped_items(event.mimeData())
+        if not items:
+            return
+        event.acceptProposedAction()
+        project_id = self._rows[index].project_id if index is not None else ""
+        self.items_dropped.emit(project_id, items, event.position().toPoint() + self.pos())
+
+    def _set_drop_row(self, index: int | None) -> None:
+        if index != self._drop_row:
+            self._drop_row = index
+            self.update()
+
+    def _paint_drop_highlight(self, painter: QPainter, y: int) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(*theme.PANEL_ROW_SELECTED_RGBA))
+        area = QRectF(PADDING, y, self.width() - 2 * PADDING, ROW_HEIGHT)
+        painter.drawRoundedRect(area, 8, 8)
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -292,7 +335,9 @@ class OverlayWidget(QWidget):
             self._paint_empty(painter)
             return
         y = PADDING
-        for row in self._rows:
+        for index, row in enumerate(self._rows):
+            if index == self._drop_row:
+                self._paint_drop_highlight(painter, y)
             self._paint_row(painter, row, y)
             y += ROW_HEIGHT
         if self._more_count:

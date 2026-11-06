@@ -1,7 +1,15 @@
 """가장자리 숨김 표시 방식 (SPEC §5.6): 얇은 띠 → 마우스를 대면 빼꼼 → 클릭하면 펼침."""
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QGuiApplication,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+)
 
 from dday_alarm.logic import Urgency
 from dday_alarm.ui import theme
@@ -89,6 +97,16 @@ class EdgeWidget(OverlayWidget):
         if self._peeking:
             self.hide_timer.start()
 
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        # 띠는 너무 좁아서 놓을 행을 고를 수 없으므로 탭을 연다.
+        self.hide_timer.stop()
+        self.set_peeking(True)
+        super().dragEnterEvent(event)
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        super().dragLeaveEvent(event)
+        self.hide_timer.start()
+
     def showEvent(self, event: QEvent) -> None:
         # 패널을 닫고 돌아오면 다시 띠로 시작한다.
         self.peek_timer.stop()
@@ -164,7 +182,9 @@ class EdgeWidget(OverlayWidget):
             )
             return
         y = PADDING
-        for row in self._rows:
+        for index, row in enumerate(self._rows):
+            if index == self._drop_row:
+                self._paint_drop_highlight(painter, y)
             self._paint_tab_row(painter, row, y)
             y += ROW_HEIGHT
         if self._more_count:
