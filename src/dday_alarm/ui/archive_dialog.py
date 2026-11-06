@@ -1,4 +1,4 @@
-"""보관함: 완료하거나 보관한 프로젝트를 보고 복원하거나 영구 삭제한다. 열 때 만들고 닫으면 없앤다."""
+"""보관함: 완료하거나 보관한 프로젝트를 복원하거나 영구 삭제한다. 열 때 만들고 닫으면 없앤다."""
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (

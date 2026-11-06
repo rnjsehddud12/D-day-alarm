@@ -21,9 +21,10 @@ from dday_alarm.logic import (
     resources_by_type,
     sorted_active_projects,
     sorted_milestones,
+    stored_projects,
     urgency_for_days,
 )
-from dday_alarm.models import AppData, ProgressMode, Project, ResourceType
+from dday_alarm.models import AppData, ProgressMode, Project, ProjectStatus, ResourceType
 from dday_alarm.ui import theme
 
 
