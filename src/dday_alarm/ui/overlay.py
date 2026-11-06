@@ -21,7 +21,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from dday_alarm.logic import Urgency, dday_info, sorted_active_projects
+from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, Urgency, dday_info, sorted_active_projects
 from dday_alarm.models import AppData
 from dday_alarm.ui import theme
 from dday_alarm.ui.views import dday_text
@@ -60,6 +60,9 @@ def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
     for project in visible:
         info = dday_info(project, now, data.settings.dday_show_minutes)
         title = info.milestone.title if info.milestone else ""
+        # 기본 이름은 정보가 없고 마감이 아닌 단계도 마감처럼 읽히므로 직접 붙인 이름만 보인다.
+        if title == DEFAULT_MILESTONE_TITLE:
+            title = ""
         rows.append(
             OverlayRow(
                 project.name, project.color, title, dday_text(info), info.urgency, project.id

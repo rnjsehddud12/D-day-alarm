@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QEnterEvent, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from dday_alarm.logic import NO_DUE_LABEL, Urgency
+from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, NO_DUE_LABEL, Urgency
 from dday_alarm.models import (
     AppData,
     Milestone,
@@ -342,6 +342,19 @@ def test_changed_project_id_counts_as_changed_content(widget, monkeypatch):
 
     assert repaints == [1]
     assert widget.project_id_at(PADDING) == "b"
+
+
+def test_default_milestone_title_is_not_shown_on_collapsed_row():
+    [item], _ = overlay_rows(data_with(project("가", 2, title=DEFAULT_MILESTONE_TITLE)), NOW)
+
+    assert item.title == ""
+    assert item.label == "D-2"
+
+
+def test_named_milestone_title_is_shown_even_if_it_contains_default_word():
+    [item], _ = overlay_rows(data_with(project("가", 2, title="서류 마감")), NOW)
+
+    assert item.title == "서류 마감"
 
 
 def test_overdue_row_says_so_in_words():
