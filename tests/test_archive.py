@@ -56,7 +56,7 @@ def test_rows_show_status_completion_day_and_last_due():
     first, second = stored_rows(AppData(projects=[archived, done]), NOW)
 
     assert first.status_text == f"{theme.TEXT_STATUS_DONE} · 11월 5일"
-    assert first.detail == theme.TEXT_LAST_DUE.format(due="11월 4일 (수) 23:59")
+    assert first.detail == theme.TEXT_LAST_DUE.format(due="11월 4일 (수)")
     assert second.status_text == theme.TEXT_STATUS_ARCHIVED
     assert second.detail == theme.TEXT_NO_DUE_LINE
 

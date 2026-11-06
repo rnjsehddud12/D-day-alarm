@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from dday_alarm.models import DisplayMode, Settings
 from dday_alarm.ui import theme
+from dday_alarm.ui.overlay import SCROLL_ROWS
 
 DIALOG_WIDTH = 440
 MAX_VISIBLE_RANGE = (1, 10)
@@ -42,6 +43,7 @@ def notify_label(hours: int) -> str:
 class SettingsDialog(QDialog):
     edge_mode_changed = Signal(bool)
     max_visible_changed = Signal(int)
+    show_all_changed = Signal(bool)
     opacity_changed = Signal(float, bool)  # 값, 저장할지 (끄는 중에는 미리보기만)
     always_on_top_changed = Signal(bool)
     dday_minutes_changed = Signal(bool)
@@ -74,6 +76,23 @@ class SettingsDialog(QDialog):
         )
         self.max_visible_spin.setSuffix(theme.TEXT_COUNT_SUFFIX)
         self.max_visible_spin.valueChanged.connect(self.max_visible_changed)
+        self.limited_radio = QRadioButton(theme.TEXT_SHOW_LIMITED)
+        self.show_all_radio = QRadioButton(theme.TEXT_SHOW_ALL.format(rows=SCROLL_ROWS))
+        count_group = QButtonGroup(self)
+        count_group.addButton(self.limited_radio)
+        count_group.addButton(self.show_all_radio)
+        show_all = settings.show_all_projects
+        (self.show_all_radio if show_all else self.limited_radio).setChecked(True)
+        self.max_visible_spin.setEnabled(not show_all)
+        self.show_all_radio.toggled.connect(self._on_show_all_toggled)
+        limited_row = QHBoxLayout()
+        limited_row.addWidget(self.limited_radio)
+        limited_row.addWidget(self.max_visible_spin)
+        limited_row.addWidget(QLabel(theme.TEXT_SHOW_LIMITED_TAIL))
+        limited_row.addStretch(1)
+        count_rows = QVBoxLayout()
+        count_rows.addLayout(limited_row)
+        count_rows.addWidget(self.show_all_radio)
 
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setRange(*OPACITY_RANGE)
@@ -125,7 +144,7 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         form.addRow(theme.TEXT_DISPLAY_MODE, mode_row)
-        form.addRow(theme.TEXT_MAX_VISIBLE, self.max_visible_spin)
+        form.addRow(theme.TEXT_MAX_VISIBLE, count_rows)
         form.addRow(theme.TEXT_OPACITY, opacity_row)
         form.addRow("", self.always_on_top_check)
         form.addRow("", self.dday_minutes_check)
@@ -151,6 +170,10 @@ class SettingsDialog(QDialog):
         check.setChecked(checked)
         check.toggled.connect(signal)
         return check
+
+    def _on_show_all_toggled(self, show_all: bool) -> None:
+        self.max_visible_spin.setEnabled(not show_all)
+        self.show_all_changed.emit(show_all)
 
     def _show_opacity(self, percent: int) -> None:
         self.opacity_label.setText(f"{percent}%")

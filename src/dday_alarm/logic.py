@@ -108,6 +108,8 @@ def dday_label(due: datetime, now: datetime, show_minutes: bool = False) -> str:
         return "D-DAY"
     if show_minutes:
         return f"D-DAY {remaining_text(due - now)}"
+    if not has_due_time(due, now):
+        return "D-DAY"
     return f"D-DAY {due.astimezone(now.tzinfo):%H:%M}"
 
 
@@ -164,6 +166,12 @@ def due_from_local(day: date, at: time = DEFAULT_DUE_TIME) -> datetime:
     return datetime.combine(day, at).astimezone()
 
 
+def has_due_time(due: datetime, now: datetime | None = None) -> bool:
+    """시각을 직접 정한 마감인지. 날짜만 정하면 그날 끝(DEFAULT_DUE_TIME)으로 저장된다."""
+    local = due.astimezone(now.tzinfo if now is not None else None)
+    return local.time().replace(second=0, microsecond=0) != DEFAULT_DUE_TIME
+
+
 def find_project(data: AppData, project_id: str) -> Project | None:
     return next((project for project in data.projects if project.id == project_id), None)
 
@@ -206,11 +214,12 @@ def project_progress(project: Project, now: datetime) -> Progress | None:
 
 
 def format_due(due: datetime, now: datetime) -> str:
-    """예: 11월 6일 (금) 17:00. 올해가 아니면 연도를 붙인다."""
+    """예: 11월 6일 (금) 17:00. 올해가 아니면 연도를 붙이고, 날짜만 정한 마감은 시각을 뺀다."""
     local = due.astimezone(now.tzinfo)
     year = f"{local.year}년 " if local.year != now.year else ""
     weekday = "월화수목금토일"[local.weekday()]
-    return f"{year}{local.month}월 {local.day}일 ({weekday}) {local:%H:%M}"
+    day = f"{year}{local.month}월 {local.day}일 ({weekday})"
+    return f"{day} {local:%H:%M}" if has_due_time(due, now) else day
 
 
 def set_memo(project: Project, memo: str) -> None:

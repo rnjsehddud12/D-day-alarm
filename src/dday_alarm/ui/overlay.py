@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QScreen,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -45,6 +46,9 @@ BADGE_PADDING = 6
 BADGE_HEIGHT = 20
 BADGE_RADIUS = 5
 MIN_TITLE_WIDTH = 24
+SCROLL_ROWS = 7  # 행이 이보다 많으면 이만큼만 보이고 나머지는 휠로 스크롤한다.
+WHEEL_STEP = 120  # 마우스 휠 한 칸
+SCROLLBAR_WIDTH = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +64,10 @@ class OverlayRow:
 def overlay_rows(data: AppData, now: datetime) -> tuple[list[OverlayRow], int]:
     """표시할 행과 표시하지 못한 프로젝트 수."""
     projects = sorted_active_projects(data.projects)
-    visible = projects[: max(1, data.settings.max_visible)]
+    if data.settings.show_all_projects:
+        visible = projects
+    else:
+        visible = projects[: max(1, data.settings.max_visible)]
     rows = []
     for project in visible:
         info = dday_info(project, now, data.settings.dday_show_minutes)
@@ -104,6 +111,8 @@ class OverlayWidget(QWidget):
 
         self._rows: list[OverlayRow] = []
         self._more_count = 0
+        self._scroll = 0  # 맨 위에 보이는 행 번호
+        self._wheel_rest = 0  # 터치패드처럼 한 칸보다 작게 오는 휠 값을 모은다.
         self._pressed_row: int | None = None
         self._drop_row: int | None = None
         self.setAcceptDrops(True)
@@ -155,11 +164,48 @@ class OverlayWidget(QWidget):
             return
         self._rows = rows
         self._more_count = more_count
+        self._scroll = min(self._scroll, self._max_scroll())
         self._pressed_row = None
         self._pressed_empty = False
         self._sync_empty_cursor()
         self._apply_size()
         self.update()
+
+    def _shown_count(self) -> int:
+        return min(len(self._rows), SCROLL_ROWS)
+
+    def _max_scroll(self) -> int:
+        return len(self._rows) - self._shown_count()
+
+    def _shown_rows(self) -> list[tuple[int, OverlayRow]]:
+        """보이는 행과 그 행의 전체 번호."""
+        end = self._scroll + self._shown_count()
+        return list(enumerate(self._rows))[self._scroll : end]
+
+    def _content_height(self) -> int:
+        height = 2 * PADDING + ROW_HEIGHT * max(1, self._shown_count())
+        if self._more_count:
+            height += MORE_HEIGHT
+        return height
+
+    def scroll_offset(self) -> int:
+        return self._scroll
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not self._max_scroll():
+            event.ignore()
+            return
+        event.accept()
+        self._wheel_rest += event.angleDelta().y()
+        steps = int(self._wheel_rest / WHEEL_STEP)
+        if not steps:
+            return
+        self._wheel_rest -= steps * WHEEL_STEP
+        scroll = min(max(self._scroll - steps, 0), self._max_scroll())
+        if scroll != self._scroll:
+            self._scroll = scroll
+            self._pressed_row = None
+            self.update()
 
     def _sync_empty_cursor(self) -> None:
         # 빈 상태는 카드 전체가 "새 프로젝트" 버튼이다.
@@ -169,10 +215,7 @@ class OverlayWidget(QWidget):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def _apply_size(self) -> None:
-        height = 2 * PADDING + ROW_HEIGHT * max(1, len(self._rows))
-        if self._more_count:
-            height += MORE_HEIGHT
-        self.setFixedSize(WIDTH, height)
+        self.setFixedSize(WIDTH, self._content_height())
         self.place()
 
     def set_custom_position(self, position: QPoint | None) -> None:
@@ -223,9 +266,9 @@ class OverlayWidget(QWidget):
 
     def _row_index_at(self, y: int) -> int | None:
         index = (y - PADDING) // ROW_HEIGHT
-        if y < PADDING or index >= len(self._rows):
+        if y < PADDING or index >= self._shown_count():
             return None
-        return index
+        return index + self._scroll
 
     def project_id_at(self, y: int) -> str | None:
         index = self._row_index_at(y)
@@ -342,13 +385,27 @@ class OverlayWidget(QWidget):
             self._paint_empty(painter)
             return
         y = PADDING
-        for index, row in enumerate(self._rows):
+        for index, row in self._shown_rows():
             if index == self._drop_row:
                 self._paint_drop_highlight(painter, y)
             self._paint_row(painter, row, y)
             y += ROW_HEIGHT
+        self._paint_scrollbar(painter)
         if self._more_count:
             self._paint_more(painter, y)
+
+    def _paint_scrollbar(self, painter: QPainter) -> None:
+        """숨은 행이 있을 때만 오른쪽 안쪽에 얇은 위치 표시를 그린다."""
+        if not self._max_scroll():
+            return
+        track = ROW_HEIGHT * self._shown_count()
+        length = track * self._shown_count() / len(self._rows)
+        top = PADDING + track * self._scroll / len(self._rows)
+        left = self.width() - PADDING / 2 - SCROLLBAR_WIDTH / 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(*theme.OVERLAY_SCROLLBAR_RGBA))
+        bar = QRectF(left, top, SCROLLBAR_WIDTH, length)
+        painter.drawRoundedRect(bar, SCROLLBAR_WIDTH / 2, SCROLLBAR_WIDTH / 2)
 
     def _paint_empty(self, painter: QPainter) -> None:
         left = PADDING + ROW_PADDING

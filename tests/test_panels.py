@@ -27,6 +27,7 @@ from dday_alarm.ui import shell as shell_module
 from dday_alarm.ui import theme
 from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.expanded_list import ExpandedList
+from dday_alarm.ui.overlay import SCROLL_ROWS
 from dday_alarm.ui.shell import PANEL_WIDTH, Mode, PanelWindow
 
 
@@ -981,6 +982,49 @@ def test_header_new_project_button_opens_dialog(qapp, controller):
     assert "머리글에서 추가" in [item.name for item in controller._data.projects]
 
 
+def test_header_settings_button_opens_settings(qapp, controller):
+    controller.shell.show_list(pinned=True)
+    opened = []
+
+    def act() -> None:
+        opened.append(controller._settings_dialog is not None)
+        controller._settings_dialog.accept()
+
+    QTimer.singleShot(0, act)
+    content(controller).settings_button.click()
+
+    assert opened == [True]
+    assert controller._settings_dialog is None
+
+
+def list_height_for(make_controller, count: int) -> tuple[int, int]:
+    """(목록 스크롤 영역의 높이, 행 전체 높이)"""
+    controller = make_controller(*(project(f"p{index}", index + 1) for index in range(count)))
+    controller.shell.show_list(pinned=True)
+    scroll = content(controller).scroll
+    return scroll.height(), scroll.widget().sizeHint().height()
+
+
+def test_list_with_seven_projects_shows_all_rows(make_controller):
+    height, rows_height = list_height_for(make_controller, SCROLL_ROWS)
+
+    assert height >= rows_height
+
+
+def test_list_with_more_than_seven_projects_scrolls_after_seven(make_controller):
+    controller = make_controller(*(project(f"p{index}", index + 1) for index in range(10)))
+    controller.shell.show_list(pinned=True)
+    listing = content(controller)
+    seventh = listing.row_widgets[SCROLL_ROWS - 1]
+    eighth = listing.row_widgets[SCROLL_ROWS]
+
+    viewport = listing.scroll.viewport().height()
+
+    assert seventh.geometry().bottom() <= viewport
+    assert eighth.geometry().top() >= viewport - 2
+    assert listing.scroll.verticalScrollBar().maximum() > 0
+
+
 def test_row_right_click_in_list_uses_same_menu(qapp, controller):
     controller.shell.show_list(pinned=True)
     target = content(controller).row_widgets[0]
@@ -995,7 +1039,13 @@ def test_row_right_click_in_list_uses_same_menu(qapp, controller):
     target.context_requested.emit(QPoint(1, 1))
 
     assert seen == [
-        [theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE, theme.TEXT_NEW_PROJECT]
+        [
+            theme.TEXT_EDIT,
+            theme.TEXT_COMPLETE,
+            theme.TEXT_DELETE,
+            theme.TEXT_NEW_PROJECT,
+            theme.TEXT_SETTINGS,
+        ]
     ]
 
 

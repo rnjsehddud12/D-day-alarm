@@ -407,6 +407,7 @@ class AppController(QObject):
         content.resource_clicked.connect(self.open_resources)
         content.resources_dropped.connect(self.attach_dropped)
         content.new_project_clicked.connect(self.open_new_project)
+        content.settings_clicked.connect(self.open_settings)
         content.selection_toggled.connect(self.set_selected)
         content.select_all_clicked.connect(self.select_all)
         content.clear_selection_clicked.connect(self.clear_selection)
@@ -668,6 +669,7 @@ class AppController(QObject):
         menu.addAction(theme.TEXT_DELETE, lambda: self.confirm_delete_project(project_id))
         menu.addSeparator()
         menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
+        menu.addAction(theme.TEXT_SETTINGS, self.open_settings)
         menu.exec(position)
         menu.deleteLater()
 
@@ -676,6 +678,9 @@ class AppController(QObject):
         menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
         menu.addAction(theme.TEXT_BOARD, self.open_board)
         menu.addAction(theme.TEXT_ARCHIVE_TITLE, self.open_archive)
+        menu.addSeparator()
+        # 트레이 아이콘은 Windows가 숨겨 두는 경우가 많아서 위젯에서도 설정을 열 수 있게 한다.
+        menu.addAction(theme.TEXT_SETTINGS, self.open_settings)
         menu.exec(position)
         menu.deleteLater()
 
@@ -724,6 +729,7 @@ class AppController(QObject):
         dialog = SettingsDialog(self._data.settings, winapi.is_autostart_enabled())
         dialog.edge_mode_changed.connect(self.set_edge_mode)
         dialog.max_visible_changed.connect(self.set_max_visible)
+        dialog.show_all_changed.connect(self.set_show_all_projects)
         dialog.opacity_changed.connect(self.set_opacity)
         dialog.always_on_top_changed.connect(self.set_always_on_top)
         dialog.dday_minutes_changed.connect(self.set_dday_show_minutes)
@@ -740,6 +746,10 @@ class AppController(QObject):
 
     def set_max_visible(self, count: int) -> None:
         update_settings(self._data, max_visible=count)
+        self._after_data_change()
+
+    def set_show_all_projects(self, enabled: bool) -> None:
+        update_settings(self._data, show_all_projects=enabled)
         self._after_data_change()
 
     def set_opacity(self, opacity: float, save: bool = True) -> None:

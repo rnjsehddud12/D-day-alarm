@@ -118,6 +118,7 @@ def _to_json(value: Any) -> Any:
 @dataclass(slots=True, kw_only=True)
 class Settings:
     max_visible: int = 3
+    show_all_projects: bool = False  # 켜면 max_visible과 "외 N개" 없이 모두 보인다.
     opacity: float = 0.92
     hover_expand_ms: int = 300
     collapse_delay_ms: int = 500
@@ -134,6 +135,7 @@ class Settings:
         defaults = cls()
         return cls(
             max_visible=_get(data, "max_visible", int, defaults.max_visible),
+            show_all_projects=_get(data, "show_all_projects", bool, defaults.show_all_projects),
             opacity=_get(data, "opacity", (int, float), defaults.opacity),
             hover_expand_ms=_get(data, "hover_expand_ms", int, defaults.hover_expand_ms),
             collapse_delay_ms=_get(data, "collapse_delay_ms", int, defaults.collapse_delay_ms),

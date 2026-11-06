@@ -1,11 +1,12 @@
 """프로젝트 추가/수정 창. 열 때 만들고 닫으면 없애서 평소에는 자원을 쓰지 않는다."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, time
 
 from PySide6.QtCore import QDate, QDir, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
@@ -29,6 +30,7 @@ from dday_alarm.logic import (
     ProjectInput,
     default_resource_label,
     due_from_local,
+    has_due_time,
     new_resource,
     normalize_url,
     sorted_milestones,
@@ -44,6 +46,7 @@ REMOVE_BUTTON_SIZE = 26
 SWATCH_SIZE = 24
 DATE_FORMAT = "yyyy-MM-dd"
 TIME_FORMAT = "HH:mm"
+START_TIME = time(0, 0)  # 시각을 켰을 때 처음 보이는 값
 
 
 class MilestoneRow(QWidget):
@@ -66,27 +69,42 @@ class MilestoneRow(QWidget):
         self.title_edit = QLineEdit(milestone.title if milestone else DEFAULT_MILESTONE_TITLE)
         self.title_edit.setAccessibleName(theme.TEXT_FIELD_MILESTONE)
         self.date_edit = QDateEdit(calendarPopup=True, displayFormat=DATE_FORMAT)
+        self.time_check = QCheckBox(theme.TEXT_MILESTONE_HAS_TIME)
+        self.time_check.setToolTip(theme.TEXT_MILESTONE_HAS_TIME_HINT)
         self.time_edit = QTimeEdit(displayFormat=TIME_FORMAT)
+        # 59분에서 올리면 00분, 23시에서 올리면 00시로 돈다.
+        self.time_edit.setWrapping(True)
+        # 꺼도 자리를 비워 두어 줄마다 날짜 칸이 어긋나지 않게 한다.
+        policy = self.time_edit.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.time_edit.setSizePolicy(policy)
         self.remove_button = QPushButton("×", autoDefault=False)
         self.remove_button.setFixedSize(REMOVE_BUTTON_SIZE, REMOVE_BUTTON_SIZE)
         self.remove_button.setAccessibleName(theme.TEXT_MILESTONE_REMOVE)
         self.remove_button.setToolTip(theme.TEXT_MILESTONE_REMOVE)
 
+        has_time = False
+        self.time_edit.setTime(START_TIME)
         if milestone is not None:
             self.set_kind(milestone.kind)
             local_due = milestone.due.astimezone()
             self.date_edit.setDate(local_due.date())
-            self.time_edit.setTime(local_due.time())
+            has_time = has_due_time(milestone.due)
+            if has_time:
+                self.time_edit.setTime(local_due.time())
         else:
             self.set_kind(MilestoneKind.GOAL)
             self.date_edit.setDate(QDate.currentDate())
-            self.time_edit.setTime(DEFAULT_DUE_TIME)
+        self.time_check.setChecked(has_time)
+        self.time_edit.setVisible(has_time)
+        self.time_check.toggled.connect(self.time_edit.setVisible)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.kind_combo)
         layout.addWidget(self.title_edit, 1)
         layout.addWidget(self.date_edit)
+        layout.addWidget(self.time_check)
         layout.addWidget(self.time_edit)
         layout.addWidget(self.remove_button)
 
@@ -96,10 +114,16 @@ class MilestoneRow(QWidget):
     def set_kind(self, kind: MilestoneKind) -> None:
         self.kind_combo.setCurrentIndex(self.kind_combo.findData(kind.value))
 
+    def due_time(self) -> time:
+        """시각을 끄면 날짜만 정한 것이므로 그날 끝을 마감으로 본다."""
+        if not self.time_check.isChecked():
+            return DEFAULT_DUE_TIME
+        return self.time_edit.time().toPython()
+
     def value(self) -> MilestoneInput:
         return MilestoneInput(
             title=self.title_edit.text().strip() or DEFAULT_MILESTONE_TITLE,
-            due=due_from_local(self.date_edit.date().toPython(), self.time_edit.time().toPython()),
+            due=due_from_local(self.date_edit.date().toPython(), self.due_time()),
             kind=self.kind(),
             id=self.milestone_id,
         )

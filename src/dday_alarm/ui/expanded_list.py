@@ -8,9 +8,11 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from dday_alarm.ui import theme
 from dday_alarm.ui.drop import dropped_items
+from dday_alarm.ui.overlay import SCROLL_ROWS
 from dday_alarm.ui.views import ProjectRowView
 from dday_alarm.ui.widgets import (
     ICON_PLUS,
+    ICON_SETTINGS,
     RESOURCE_ICONS,
     ClickableFrame,
     FitScrollArea,
@@ -115,6 +117,7 @@ class ExpandedList(QWidget):
     resource_clicked = Signal(str, str, QPoint)
     resources_dropped = Signal(str, list, QPoint)
     new_project_clicked = Signal()
+    settings_clicked = Signal()
     selection_toggled = Signal(str, bool)
     select_all_clicked = Signal()
     clear_selection_clicked = Signal()
@@ -141,7 +144,7 @@ class ExpandedList(QWidget):
         for view in rows:
             row_layout.addWidget(self._build_row(view))
         row_layout.addStretch(1)
-        self.scroll = FitScrollArea(container)
+        self.scroll = FitScrollArea(container, max_items=SCROLL_ROWS)
         layout.addWidget(self.scroll, 1)
 
         if selected:
@@ -179,6 +182,9 @@ class ExpandedList(QWidget):
         self.new_project_button = IconButton(ICON_PLUS, theme.TEXT_NEW_PROJECT)
         self.new_project_button.clicked.connect(self.new_project_clicked)
         header.addWidget(self.new_project_button)
+        self.settings_button = IconButton(ICON_SETTINGS, theme.TEXT_SETTINGS)
+        self.settings_button.clicked.connect(self.settings_clicked)
+        header.addWidget(self.settings_button)
         return header
 
     def _build_row(self, view: ProjectRowView) -> ProjectRow:

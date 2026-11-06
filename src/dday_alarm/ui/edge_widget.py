@@ -68,10 +68,7 @@ class EdgeWidget(OverlayWidget):
         self.peek_changed.emit(peeking)
 
     def _apply_size(self) -> None:
-        height = 2 * PADDING + ROW_HEIGHT * max(1, len(self._rows))
-        if self._more_count:
-            height += MORE_HEIGHT
-        self.setFixedSize(PEEK_WIDTH if self._peeking else ZONE_WIDTH, height)
+        self.setFixedSize(PEEK_WIDTH if self._peeking else ZONE_WIDTH, self._content_height())
         self.place()
 
     def place(self) -> None:
@@ -182,11 +179,12 @@ class EdgeWidget(OverlayWidget):
             )
             return
         y = PADDING
-        for index, row in enumerate(self._rows):
+        for index, row in self._shown_rows():
             if index == self._drop_row:
                 self._paint_drop_highlight(painter, y)
             self._paint_tab_row(painter, row, y)
             y += ROW_HEIGHT
+        self._paint_scrollbar(painter)
         if self._more_count:
             painter.setFont(self._more_font)
             painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))

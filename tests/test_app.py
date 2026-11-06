@@ -240,7 +240,13 @@ def test_row_right_click_opens_real_menu_with_edit_complete_delete(qapp, control
     controller.overlay.row_context_requested.emit(project_id, QPoint(5, 6))
 
     assert shown == [
-        [theme.TEXT_EDIT, theme.TEXT_COMPLETE, theme.TEXT_DELETE, theme.TEXT_NEW_PROJECT]
+        [
+            theme.TEXT_EDIT,
+            theme.TEXT_COMPLETE,
+            theme.TEXT_DELETE,
+            theme.TEXT_NEW_PROJECT,
+            theme.TEXT_SETTINGS,
+        ]
     ]
 
 
@@ -263,7 +269,7 @@ def test_right_click_on_background_offers_new_project(qapp):
 
     def act() -> None:
         popup = qapp.activePopupWidget()
-        shown.append([action.text() for action in popup.actions()])
+        shown.append([action.text() for action in popup.actions() if not action.isSeparator()])
         fill_and_save_dialog(controller, "우클릭으로 추가")
         popup.actions()[0].trigger()
         popup.close()
@@ -272,7 +278,9 @@ def test_right_click_on_background_offers_new_project(qapp):
 
     controller.overlay.background_context_requested.emit(QPoint(5, 6))
 
-    assert shown == [[theme.TEXT_NEW_PROJECT, theme.TEXT_BOARD, theme.TEXT_ARCHIVE_TITLE]]
+    assert shown == [
+        [theme.TEXT_NEW_PROJECT, theme.TEXT_BOARD, theme.TEXT_ARCHIVE_TITLE, theme.TEXT_SETTINGS]
+    ]
     assert controller._data.projects[0].name == "우클릭으로 추가"
     controller.tray.hide()
     controller.overlay.deleteLater()

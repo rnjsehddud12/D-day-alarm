@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from PySide6.QtCore import QDate, Qt, QTime
 from PySide6.QtGui import QInputMethodEvent
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QDateTimeEdit, QDialog, QLineEdit, QPushButton
 
 from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, MilestoneInput
 from dday_alarm.models import Milestone, MilestoneKind, Project, Resource, ResourceType
@@ -54,7 +54,11 @@ def test_new_project_defaults(make_dialog):
     assert row.title_edit.text() == DEFAULT_MILESTONE_TITLE
     assert row.kind() is MilestoneKind.GOAL
     assert row.date_edit.date() == QDate.currentDate()
-    assert row.time_edit.time() == QTime(23, 59)
+    # 시각은 꺼진 채로 시작하고, 켜면 00:00부터 고른다.
+    assert not row.time_check.isChecked()
+    assert row.time_edit.isHidden()
+    assert row.time_edit.time() == QTime(0, 0)
+    assert row.value().due.strftime("%H:%M") == "23:59"
 
 
 def test_values_build_local_due_with_offset(make_dialog):
@@ -63,6 +67,7 @@ def test_values_build_local_due_with_offset(make_dialog):
     [row] = dialog.milestone_rows
     row.title_edit.setText(" 접수 마감 ")
     row.date_edit.setDate(QDate(2026, 11, 20))
+    row.time_check.setChecked(True)
     row.time_edit.setTime(QTime(18, 0))
 
     values = dialog.values()
@@ -73,6 +78,54 @@ def test_values_build_local_due_with_offset(make_dialog):
     assert milestone.due.replace(tzinfo=None) == datetime(2026, 11, 20, 18, 0)
     assert milestone.due.utcoffset() is not None
     assert milestone.id is None
+
+
+def test_turning_time_on_shows_editor_from_midnight_and_off_hides_it(make_dialog):
+    [row] = make_dialog().milestone_rows
+    row.date_edit.setDate(QDate(2026, 11, 20))
+
+    row.time_check.setChecked(True)
+
+    assert not row.time_edit.isHidden()
+    assert row.value().due.replace(tzinfo=None) == datetime(2026, 11, 20, 0, 0)
+
+    row.time_edit.setTime(QTime(9, 30))
+    row.time_check.setChecked(False)
+
+    assert row.time_edit.isHidden()
+    assert row.value().due.replace(tzinfo=None) == datetime(2026, 11, 20, 23, 59)
+
+
+def test_minutes_wrap_from_59_to_00(make_dialog):
+    [row] = make_dialog().milestone_rows
+    row.time_check.setChecked(True)
+    row.time_edit.setTime(QTime(9, 59))
+    row.time_edit.setCurrentSection(QDateTimeEdit.Section.MinuteSection)
+
+    row.time_edit.stepBy(1)
+
+    assert row.time_edit.time().minute() == 0
+    row.time_edit.stepBy(-1)
+    assert row.time_edit.time().minute() == 59
+
+
+def test_editing_milestone_with_time_turns_time_on(make_dialog):
+    dialog = make_dialog(project_with(Milestone(title="발표", due=DUE)))
+    [row] = dialog.milestone_rows
+
+    assert row.time_check.isChecked()
+    assert row.time_edit.time() == QTime(17, 30)
+    assert row.value().due == DUE
+
+
+def test_editing_date_only_milestone_keeps_time_off(make_dialog):
+    date_only = datetime(2026, 11, 20, 23, 59, tzinfo=KST)
+    dialog = make_dialog(project_with(Milestone(title="제출", due=date_only)))
+    [row] = dialog.milestone_rows
+
+    assert not row.time_check.isChecked()
+    assert row.time_edit.time() == QTime(0, 0)
+    assert row.value().due.astimezone(KST) == date_only
 
 
 def test_blank_milestone_title_uses_default(make_dialog):

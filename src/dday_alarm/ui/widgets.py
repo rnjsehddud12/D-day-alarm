@@ -1,5 +1,7 @@
 """펼침 목록과 상세 패널이 함께 쓰는 작은 부품들."""
 
+from math import cos, pi, sin
+
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
@@ -84,6 +86,22 @@ def _link_path() -> QPainterPath:
     return path
 
 
+def _gear_path(teeth: int = 6) -> QPainterPath:
+    """톱니 끝과 뿌리를 번갈아 잇는 다각형에 가운데 구멍."""
+    points = []
+    for index in range(teeth):
+        center = 2 * pi * index / teeth
+        for offset, radius in ((-0.3, 4.9), (-0.17, 6.5), (0.17, 6.5), (0.3, 4.9)):
+            angle = center + offset
+            points.append(QPointF(8 + radius * cos(angle), 8 + radius * sin(angle)))
+    path = QPainterPath(points[0])
+    for point in points[1:]:
+        path.lineTo(point)
+    path.closeSubpath()
+    path.addEllipse(QPointF(8, 8), 2, 2)
+    return path
+
+
 def _lines_path(*segments: tuple[tuple[float, float], ...]) -> QPainterPath:
     path = QPainterPath()
     for points in segments:
@@ -105,6 +123,7 @@ ICON_PIN = _lines_path(
     ((6, 2), (10, 2), (9.5, 6.5), (12, 9), (4, 9), (6.5, 6.5), (6, 2)), ((8, 9), (8, 14))
 )
 ICON_CHECK = _lines_path(((3, 8.5), (6.2, 11.7), (13, 5)))
+ICON_SETTINGS = _gear_path()
 
 
 def paint_icon(painter: QPainter, path: QPainterPath, x: float, y: float, color: QColor) -> None:
@@ -335,10 +354,14 @@ class ClickableFrame(QFrame):
 
 
 class FitScrollArea(QScrollArea):
-    """내용 높이만큼 커지다가 창이 모자라면 스크롤한다."""
+    """내용 높이만큼 커지다가 창이 모자라면 스크롤한다.
 
-    def __init__(self, content: QWidget) -> None:
+    max_items를 주면 내용 레이아웃의 위젯이 그보다 많을 때 그만큼의 높이에서 멈추고 스크롤한다.
+    """
+
+    def __init__(self, content: QWidget, max_items: int | None = None) -> None:
         super().__init__()
+        self._max_items = max_items
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -349,7 +372,23 @@ class FitScrollArea(QScrollArea):
         self.setWidget(content)
 
     def sizeHint(self) -> QSize:
-        return self.widget().sizeHint()
+        hint = self.widget().sizeHint()
+        limited = self._limited_height()
+        return hint if limited is None else QSize(hint.width(), min(hint.height(), limited))
+
+    def _limited_height(self) -> int | None:
+        layout = self.widget().layout()
+        if self._max_items is None or layout is None:
+            return None
+        items = [layout.itemAt(i).widget() for i in range(layout.count())]
+        widgets = [widget for widget in items if widget is not None]
+        if len(widgets) <= self._max_items:
+            return None
+        shown = widgets[: self._max_items]
+        # 아래 여백을 더하면 다음 행 윗부분이 잘려 보이므로 마지막 보이는 행에서 끊는다.
+        spacing = max(0, layout.spacing()) * (len(shown) - 1)
+        rows = sum(widget.sizeHint().height() for widget in shown)
+        return layout.contentsMargins().top() + rows + spacing
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, 0)

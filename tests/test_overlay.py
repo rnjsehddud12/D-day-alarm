@@ -2,7 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QEnterEvent, QGuiApplication, QMouseEvent
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QEnterEvent,
+    QGuiApplication,
+    QMouseEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, NO_DUE_LABEL, Urgency
@@ -19,6 +26,8 @@ from dday_alarm.ui.overlay import (
     PADDING,
     ROW_HEIGHT,
     SCREEN_MARGIN,
+    SCROLL_ROWS,
+    WHEEL_STEP,
     OverlayRow,
     OverlayWidget,
     overlay_rows,
@@ -68,6 +77,100 @@ def test_rows_are_most_urgent_first_and_limited_to_max_visible():
 
     assert [item.name for item in rows] == ["첫째", "둘째", "셋째"]
     assert more == 2
+
+
+def test_show_all_lists_every_project_without_more_line():
+    data = data_with(*(project(f"p{index}", index + 1) for index in range(9)), max_visible=3)
+    data.settings.show_all_projects = True
+
+    rows, more = overlay_rows(data, NOW)
+
+    assert [item.name for item in rows] == [f"p{index}" for index in range(9)]
+    assert more == 0
+
+
+def many_rows(count: int) -> list[OverlayRow]:
+    return [
+        OverlayRow(f"p{index}", "#4F7CFF", "", "D-5", Urgency.SOON, f"id{index}")
+        for index in range(count)
+    ]
+
+
+def wheel(widget: OverlayWidget, delta_y: int) -> None:
+    position = QPointF(20, PADDING + 5)
+    event = QWheelEvent(
+        position,
+        widget.mapToGlobal(position),
+        QPoint(),
+        QPoint(0, delta_y),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def test_up_to_seven_rows_fit_without_scrolling(widget):
+    widget.set_content(many_rows(SCROLL_ROWS), 0)
+
+    assert widget.height() == 2 * PADDING + SCROLL_ROWS * ROW_HEIGHT
+    wheel(widget, -WHEEL_STEP)
+    assert widget.scroll_offset() == 0
+
+
+def test_more_than_seven_rows_stop_at_seven_and_scroll_with_wheel(widget):
+    widget.set_content(many_rows(10), 0)
+
+    assert widget.height() == 2 * PADDING + SCROLL_ROWS * ROW_HEIGHT
+    assert widget.project_id_at(PADDING + 1) == "id0"
+
+    wheel(widget, -WHEEL_STEP)  # 아래로 한 칸
+
+    assert widget.scroll_offset() == 1
+    assert widget.project_id_at(PADDING + 1) == "id1"
+    assert widget.project_id_at(PADDING + (SCROLL_ROWS - 1) * ROW_HEIGHT + 1) == "id7"
+
+
+def test_wheel_scroll_stops_at_both_ends(widget):
+    widget.set_content(many_rows(10), 0)
+
+    wheel(widget, -WHEEL_STEP * 10)
+    assert widget.scroll_offset() == 3
+    assert widget.project_id_at(PADDING + (SCROLL_ROWS - 1) * ROW_HEIGHT + 1) == "id9"
+
+    wheel(widget, WHEEL_STEP * 10)
+    assert widget.scroll_offset() == 0
+
+
+def test_small_touchpad_wheel_steps_add_up(widget):
+    widget.set_content(many_rows(10), 0)
+
+    wheel(widget, -WHEEL_STEP // 2)
+    assert widget.scroll_offset() == 0
+    wheel(widget, -WHEEL_STEP // 2)
+    assert widget.scroll_offset() == 1
+
+
+def test_scrolled_click_reports_the_row_under_cursor(qtbot, widget):
+    widget.set_content(many_rows(10), 0)
+    wheel(widget, -WHEEL_STEP * 2)
+
+    with qtbot.waitSignal(widget.row_clicked) as signal:
+        click(widget, QPointF(40, PADDING + ROW_HEIGHT / 2))
+
+    assert signal.args == ["id2"]
+
+
+def test_fewer_rows_after_update_pull_scroll_back(widget):
+    widget.set_content(many_rows(10), 0)
+    wheel(widget, -WHEEL_STEP * 10)
+
+    widget.set_content(many_rows(8), 0)
+
+    assert widget.scroll_offset() == 1
+    widget.set_content(many_rows(5), 0)
+    assert widget.scroll_offset() == 0
 
 
 def test_rows_exclude_inactive_projects_from_list_and_more_count():

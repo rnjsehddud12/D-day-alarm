@@ -154,6 +154,49 @@ def test_max_visible_applies_immediately_and_survives_restart(make_controller):
     assert storage.load().data.settings.max_visible == 5
 
 
+def test_count_choice_starts_limited_with_spin_enabled(make_dialog):
+    dialog = make_dialog()
+
+    assert dialog.limited_radio.isChecked()
+    assert dialog.max_visible_spin.isEnabled()
+
+
+def test_show_all_choice_disables_count_and_emits(qtbot, make_dialog):
+    dialog = make_dialog()
+
+    with qtbot.waitSignal(dialog.show_all_changed) as signal:
+        dialog.show_all_radio.setChecked(True)
+
+    assert signal.args == [True]
+    assert not dialog.max_visible_spin.isEnabled()
+
+
+def test_saved_show_all_is_shown_selected(make_dialog):
+    dialog = make_dialog(Settings(show_all_projects=True, max_visible=4))
+
+    assert dialog.show_all_radio.isChecked()
+    assert not dialog.max_visible_spin.isEnabled()
+    assert dialog.max_visible_spin.value() == 4
+
+
+def test_show_all_removes_more_line_and_keeps_count_for_later(make_controller):
+    controller = make_controller(count=9, max_visible=4)
+    assert controller.overlay._more_count == 5
+
+    in_settings(controller, lambda dialog: dialog.show_all_radio.setChecked(True))
+
+    assert len(controller.overlay._rows) == 9
+    assert controller.overlay._more_count == 0
+    saved = storage.load().data.settings
+    assert saved.show_all_projects is True
+    assert saved.max_visible == 4
+
+    in_settings(controller, lambda dialog: dialog.limited_radio.setChecked(True))
+
+    assert len(controller.overlay._rows) == 4
+    assert controller.overlay._more_count == 5
+
+
 def test_opacity_changes_widget_background_and_open_panel(make_controller):
     controller = make_controller()
     controller.shell.show_list(pinned=True)

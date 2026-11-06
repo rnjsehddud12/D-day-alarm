@@ -23,6 +23,7 @@ from dday_alarm.logic import (
     due_from_local,
     find_project,
     format_due,
+    has_due_time,
     new_resource,
     normalize_url,
     project_progress,
@@ -373,7 +374,7 @@ def test_time_progress_with_zero_length_span_is_full():
         pytest.param(at(11, 6, 17, 0), "11월 6일 (금) 17:00", id="friday"),
         pytest.param(at(11, 8, 9, 5), "11월 8일 (일) 09:05", id="sunday"),
         pytest.param(
-            datetime(2027, 1, 4, 23, 59, tzinfo=KST), "2027년 1월 4일 (월) 23:59", id="next-year"
+            datetime(2027, 1, 4, 18, 30, tzinfo=KST), "2027년 1월 4일 (월) 18:30", id="next-year"
         ),
     ],
 )
@@ -383,6 +384,34 @@ def test_format_due(due, expected):
 
 def test_format_due_uses_local_offset():
     assert format_due(datetime(2026, 11, 6, 8, 0, tzinfo=UTC), NOW) == "11월 6일 (금) 17:00"
+
+
+def test_format_due_hides_time_of_date_only_deadline():
+    assert format_due(at(11, 20, 23, 59), NOW) == "11월 20일 (금)"
+    assert format_due(at(11, 20, 0, 0), NOW) == "11월 20일 (금) 00:00"
+
+
+@pytest.mark.parametrize(
+    ("due", "expected"),
+    [
+        (datetime(2026, 11, 20, 23, 59, tzinfo=KST), False),
+        (datetime(2026, 11, 20, 23, 59, 30, tzinfo=KST), False),
+        (datetime(2026, 11, 20, 0, 0, tzinfo=KST), True),
+        (datetime(2026, 11, 20, 23, 58, tzinfo=KST), True),
+        (datetime(2026, 11, 20, 14, 59, tzinfo=UTC), False),  # 한국 시각 23:59
+    ],
+    ids=["date-only", "seconds", "midnight", "23:58", "other-offset"],
+)
+def test_has_due_time(due, expected):
+    assert has_due_time(due, NOW) is expected
+
+
+def test_dday_today_with_explicit_time_shows_time():
+    assert dday_label(at(11, 4, 17, 0), NOW) == "D-DAY 17:00"
+
+
+def test_dday_today_date_only_with_minutes_option_still_shows_remaining():
+    assert dday_label(at(11, 4, 23, 59), NOW, show_minutes=True) == "D-DAY 9시간 39분"
 
 
 @pytest.mark.parametrize(
@@ -593,7 +622,8 @@ def test_dday_info_today():
     info = dday_info(project("가", milestone(at(11, 4, 23, 59))), NOW)
 
     assert info.days == 0
-    assert info.label == "D-DAY 23:59"
+    # 날짜만 정한 마감(23:59)은 시각을 붙이지 않는다.
+    assert info.label == "D-DAY"
     assert info.urgency is Urgency.TODAY
 
 

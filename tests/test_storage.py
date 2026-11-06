@@ -492,7 +492,28 @@ def test_display_settings_round_trip():
     assert settings.dday_show_minutes is True
 
 
-@pytest.mark.parametrize("field", ["always_on_top", "dday_show_minutes"])
+def test_v3_file_keeps_settings_and_starts_with_more_line():
+    raw = {"schema_version": 3, "settings": {"max_visible": 6, "always_on_top": False}}
+    write_data_file(json.dumps(raw))
+
+    result = storage.load()
+
+    assert result.corrupt_backup is None
+    assert result.data.settings.show_all_projects is False
+    assert result.data.settings.max_visible == 6
+    assert result.data.settings.always_on_top is False
+
+
+def test_show_all_projects_round_trips():
+    storage.save(AppData(settings=Settings(show_all_projects=True, max_visible=4)))
+
+    settings = storage.load().data.settings
+
+    assert settings.show_all_projects is True
+    assert settings.max_visible == 4
+
+
+@pytest.mark.parametrize("field", ["always_on_top", "dday_show_minutes", "show_all_projects"])
 def test_display_setting_with_wrong_type_is_corrupt(field):
     write_data_file(json.dumps({"schema_version": 2, "settings": {field: "yes"}}))
 
