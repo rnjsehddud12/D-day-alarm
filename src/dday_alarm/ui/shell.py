@@ -52,6 +52,10 @@ class PanelWindow(QWidget):
     def content(self) -> QWidget | None:
         return self._content
 
+    def set_opacity(self, opacity: float) -> None:
+        self._opacity = opacity
+        self.update()
+
     def set_content(self, content: QWidget) -> None:
         """내용을 바꾸고 스크롤 위치는 유지한다."""
         scroll_value = self._scroll_value()
@@ -212,6 +216,11 @@ class WidgetShell(QObject):
         else:
             self.collapse()
             self._overlay.hide()
+
+    def set_opacity(self, opacity: float) -> None:
+        self._opacity = opacity
+        if self._panel is not None:
+            self._panel.set_opacity(opacity)
 
     def set_always_on_top(self, enabled: bool) -> None:
         self._always_on_top = enabled

@@ -129,19 +129,14 @@ def controller(qapp):
     app_controller.overlay.deleteLater()
 
 
-def test_menu_has_new_project_hide_and_quit(controller):
+def test_tray_menu_is_short_and_settings_live_in_settings_window(controller):
     texts = [action.text() for action in controller.menu.actions() if not action.isSeparator()]
 
     assert texts == [
         theme.TEXT_NEW_PROJECT,
         theme.TEXT_ARCHIVE_TITLE,
         theme.TEXT_HIDE_WIDGET,
-        theme.TEXT_EDGE_MODE,
-        theme.TEXT_ALWAYS_ON_TOP,
-        theme.TEXT_DDAY_SHOW_MINUTES,
-        theme.TEXT_HIDE_ON_FULLSCREEN,
-        theme.TEXT_AUTOSTART,
-        theme.TEXT_RESET_POSITION,
+        theme.TEXT_SETTINGS,
         theme.TEXT_QUIT,
     ]
     assert controller.tray.contextMenu() is controller.menu

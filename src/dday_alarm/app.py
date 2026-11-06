@@ -68,6 +68,7 @@ from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
+from dday_alarm.ui.settings_dialog import SettingsDialog
 from dday_alarm.ui.shell import Mode, WidgetShell
 from dday_alarm.ui.views import DetailView, ProjectRowView, detail_view, list_rows, stored_rows
 
@@ -187,6 +188,7 @@ class AppController(QObject):
         self._data = data
         self._project_dialog: ProjectDialog | None = None
         self._archive_dialog: ArchiveDialog | None = None
+        self._settings_dialog: SettingsDialog | None = None
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
         self._shown_view: ProjectRowsOrDetail = None
@@ -235,16 +237,14 @@ class AppController(QObject):
 
         # setContextMenu는 소유권을 가져가지 않으므로 참조를 유지한다.
         self.menu = QMenu()
+        # 설정 동작은 설정 창으로 옮기고 트레이 메뉴는 자주 쓰는 것만 둔다 (SPEC §5.4).
+        self.settings_action = QAction(theme.TEXT_SETTINGS, self)
+        self.settings_action.triggered.connect(self.open_settings)
         self.menu.addAction(self.new_project_action)
         self.menu.addAction(self.archive_action)
         self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
-        self.menu.addAction(self.edge_mode_action)
-        self.menu.addAction(self.always_on_top_action)
-        self.menu.addAction(self.dday_minutes_action)
-        self.menu.addAction(self.hide_on_fullscreen_action)
-        self.menu.addAction(self.autostart_action)
-        self.menu.addAction(self.reset_position_action)
+        self.menu.addAction(self.settings_action)
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
 
@@ -305,6 +305,7 @@ class AppController(QObject):
         self.shell.escape_pressed.connect(self._on_escape)
 
     def set_edge_mode(self, enabled: bool) -> None:
+        self.edge_mode_action.setChecked(enabled)
         mode = DisplayMode.EDGE if enabled else DisplayMode.FLOATING
         update_settings(self._data, display_mode=mode)
         was_visible = self.shell.is_visible()
@@ -555,6 +556,7 @@ class AppController(QObject):
             self.shell.set_visible(visible)
 
     def set_hide_on_fullscreen(self, enabled: bool) -> None:
+        self.hide_on_fullscreen_action.setChecked(enabled)
         update_settings(self._data, hide_on_fullscreen=enabled)
         if enabled:
             self.fullscreen_timer.start()
@@ -628,6 +630,42 @@ class AppController(QObject):
         menu.addAction(theme.TEXT_ARCHIVE_TITLE, self.open_archive)
         menu.exec(position)
         menu.deleteLater()
+
+    def open_settings(self) -> None:
+        if self._settings_dialog is not None:
+            self._settings_dialog.activateWindow()
+            return
+        dialog = SettingsDialog(self._data.settings, winapi.is_autostart_enabled())
+        dialog.edge_mode_changed.connect(self.set_edge_mode)
+        dialog.max_visible_changed.connect(self.set_max_visible)
+        dialog.opacity_changed.connect(self.set_opacity)
+        dialog.always_on_top_changed.connect(self.set_always_on_top)
+        dialog.dday_minutes_changed.connect(self.set_dday_show_minutes)
+        dialog.hide_on_fullscreen_changed.connect(self.set_hide_on_fullscreen)
+        dialog.notify_offsets_changed.connect(self.set_notify_offsets)
+        dialog.autostart_changed.connect(self.set_autostart)
+        dialog.reset_position_clicked.connect(self.reset_position)
+        self._settings_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._settings_dialog = None
+            dialog.deleteLater()
+
+    def set_max_visible(self, count: int) -> None:
+        update_settings(self._data, max_visible=count)
+        self._after_data_change()
+
+    def set_opacity(self, opacity: float, save: bool = True) -> None:
+        update_settings(self._data, opacity=opacity)
+        self.overlay.set_opacity(opacity)
+        self.shell.set_opacity(opacity)
+        if save:
+            self._save()
+
+    def set_notify_offsets(self, hours: list[int]) -> None:
+        update_settings(self._data, default_notify_offsets_hours=list(hours))
+        self._save()
 
     def open_archive(self) -> None:
         if self._archive_dialog is not None:
@@ -760,12 +798,14 @@ class AppController(QObject):
         self._save()
 
     def set_always_on_top(self, enabled: bool) -> None:
+        self.always_on_top_action.setChecked(enabled)
         update_settings(self._data, always_on_top=enabled)
         self.overlay.set_always_on_top(enabled)
         self.shell.set_always_on_top(enabled)
         self._save()
 
     def set_dday_show_minutes(self, enabled: bool) -> None:
+        self.dday_minutes_action.setChecked(enabled)
         update_settings(self._data, dday_show_minutes=enabled)
         self._after_data_change()
 
@@ -775,8 +815,11 @@ class AppController(QObject):
         except OSError:
             logger.exception("컴퓨터 시작 시 실행 설정을 바꾸지 못했습니다")
             self.tray.showMessage(theme.APP_NAME, theme.TEXT_AUTOSTART_FAILED)
-        # 메뉴 체크 표시는 항상 레지스트리의 실제 상태를 따른다.
-        self.autostart_action.setChecked(winapi.is_autostart_enabled())
+        # 체크 표시는 항상 레지스트리의 실제 상태를 따른다.
+        actual = winapi.is_autostart_enabled()
+        self.autostart_action.setChecked(actual)
+        if self._settings_dialog is not None:
+            self._settings_dialog.sync_autostart(actual)
 
     def _save(self) -> None:
         try:

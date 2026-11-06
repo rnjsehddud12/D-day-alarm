@@ -124,6 +124,11 @@ class OverlayWidget(QWidget):
         font.setBold(bold)
         return font
 
+    def set_opacity(self, opacity: float) -> None:
+        # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
+        self._background.setAlpha(max(1, round(opacity * 255)))
+        self.update()
+
     def set_always_on_top(self, enabled: bool) -> None:
         handle = self.windowHandle()
         if handle is None:

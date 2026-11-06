@@ -1,0 +1,275 @@
+from datetime import timedelta
+
+import pytest
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication
+
+from dday_alarm import storage, winapi
+from dday_alarm.app import AppController
+from dday_alarm.models import AppData, DisplayMode, Milestone, Project, Settings, now_local
+from dday_alarm.ui.edge_widget import EdgeWidget
+from dday_alarm.ui.settings_dialog import SettingsDialog, notify_label
+
+
+def projects(count: int) -> list[Project]:
+    now = now_local()
+    return [
+        Project(
+            name=f"p{index}",
+            color="#4F7CFF",
+            milestones=[Milestone(title="단계", due=now + timedelta(days=30 + index))],
+        )
+        for index in range(count)
+    ]
+
+
+@pytest.fixture
+def make_dialog(qtbot):
+    def make(settings: Settings | None = None, autostart: bool = False) -> SettingsDialog:
+        dialog = SettingsDialog(settings or Settings(), autostart)
+        qtbot.addWidget(dialog)
+        return dialog
+
+    return make
+
+
+def test_dialog_shows_current_values(make_dialog):
+    settings = Settings(
+        display_mode=DisplayMode.EDGE,
+        max_visible=5,
+        opacity=0.6,
+        always_on_top=False,
+        dday_show_minutes=True,
+        hide_on_fullscreen=False,
+        default_notify_offsets_hours=[24, 1],
+    )
+
+    dialog = make_dialog(settings, autostart=True)
+
+    assert dialog.edge_radio.isChecked()
+    assert dialog.max_visible_spin.value() == 5
+    assert dialog.opacity_slider.value() == 60
+    assert dialog.opacity_label.text() == "60%"
+    assert not dialog.always_on_top_check.isChecked()
+    assert dialog.dday_minutes_check.isChecked()
+    assert not dialog.hide_on_fullscreen_check.isChecked()
+    assert {h for h, c in dialog.notify_checks.items() if c.isChecked()} == {24, 1}
+    assert dialog.autostart_check.isChecked()
+
+
+def test_custom_notify_offset_from_file_is_kept_as_choice(make_dialog):
+    dialog = make_dialog(Settings(default_notify_offsets_hours=[12]))
+
+    assert dialog.notify_checks[12].text() == "12시간 전"
+    assert dialog.notify_checks[12].isChecked()
+    assert list(dialog.notify_checks) == [72, 24, 12, 3, 1]
+
+
+def test_out_of_range_saved_count_is_clamped_in_spinbox(make_dialog):
+    assert make_dialog(Settings(max_visible=99)).max_visible_spin.value() == 10
+
+
+def test_notify_label():
+    assert notify_label(72) == "3일 전"
+    assert notify_label(5) == "5시간 전"
+
+
+def test_notify_toggle_emits_sorted_selection(qtbot, make_dialog):
+    dialog = make_dialog(Settings(default_notify_offsets_hours=[72, 24, 3]))
+
+    with qtbot.waitSignal(dialog.notify_offsets_changed) as signal:
+        dialog.notify_checks[1].setChecked(True)
+
+    assert signal.args == [[72, 24, 3, 1]]
+
+
+def test_opacity_drag_previews_and_saves_on_release(qtbot, make_dialog):
+    dialog = make_dialog()
+    emitted = []
+    dialog.opacity_changed.connect(lambda value, save: emitted.append((value, save)))
+
+    dialog.opacity_slider.setSliderDown(True)
+    dialog.opacity_slider.setValue(70)
+    dialog.opacity_slider.setSliderDown(False)
+
+    assert emitted[0] == (0.7, False)
+    assert emitted[-1] == (0.7, True)
+
+
+def test_opacity_keyboard_change_saves_immediately(make_dialog):
+    dialog = make_dialog()
+    emitted = []
+    dialog.opacity_changed.connect(lambda value, save: emitted.append((value, save)))
+
+    dialog.opacity_slider.setValue(50)
+
+    assert emitted == [(0.5, True)]
+
+
+@pytest.fixture
+def make_controller(qapp):
+    created = []
+
+    def make(count: int = 5, **settings) -> AppController:
+        values = {"default_notify_offsets_hours": [], **settings}
+        controller = AppController(AppData(settings=Settings(**values), projects=projects(count)))
+        controller.start()
+        created.append(controller)
+        return controller
+
+    yield make
+    for controller in created:
+        controller.refresh_timer.stop()
+        controller.fullscreen_timer.stop()
+        controller.tray.hide()
+        controller.shell.collapse()
+        controller.overlay.deleteLater()
+
+
+def in_settings(controller, act) -> None:
+    def step() -> None:
+        act(controller._settings_dialog)
+        controller._settings_dialog.accept()
+
+    QTimer.singleShot(0, step)
+    controller.settings_action.trigger()
+
+
+def test_tray_opens_settings_and_closing_destroys_it(make_controller):
+    controller = make_controller()
+
+    in_settings(controller, lambda dialog: None)
+
+    assert controller._settings_dialog is None
+
+
+def test_max_visible_applies_immediately_and_survives_restart(make_controller):
+    controller = make_controller(count=6)
+    assert len(controller.overlay._rows) == 3
+
+    in_settings(controller, lambda dialog: dialog.max_visible_spin.setValue(5))
+
+    assert len(controller.overlay._rows) == 5
+    assert controller.overlay._more_count == 1
+    assert storage.load().data.settings.max_visible == 5
+
+
+def test_opacity_changes_widget_background_and_open_panel(make_controller):
+    controller = make_controller()
+    controller.shell.show_list(pinned=True)
+
+    in_settings(controller, lambda dialog: dialog.opacity_slider.setValue(50))
+
+    assert controller.overlay._background.alpha() == 128
+    assert controller.shell.panel._opacity == 0.5
+    assert storage.load().data.settings.opacity == 0.5
+
+
+def test_opacity_preview_does_not_save(make_controller):
+    controller = make_controller()
+
+    controller.set_opacity(0.45, save=False)
+
+    assert controller.overlay._background.alpha() == round(0.45 * 255)
+    assert not storage.data_path().exists()
+
+
+def test_checkboxes_apply_and_save(make_controller):
+    controller = make_controller()
+
+    def act(dialog) -> None:
+        dialog.always_on_top_check.setChecked(False)
+        dialog.dday_minutes_check.setChecked(True)
+        dialog.hide_on_fullscreen_check.setChecked(False)
+
+    in_settings(controller, act)
+
+    saved = storage.load().data.settings
+    assert (saved.always_on_top, saved.dday_show_minutes, saved.hide_on_fullscreen) == (
+        False,
+        True,
+        False,
+    )
+    assert not controller.overlay.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert not controller.fullscreen_timer.isActive()
+    assert controller.always_on_top_action.isChecked() is False
+    assert controller.dday_minutes_action.isChecked() is True
+
+
+def test_display_mode_switch_from_settings(make_controller):
+    controller = make_controller()
+
+    in_settings(controller, lambda dialog: dialog.edge_radio.setChecked(True))
+
+    assert isinstance(controller.overlay, EdgeWidget)
+    assert storage.load().data.settings.display_mode is DisplayMode.EDGE
+
+
+def test_notify_offsets_are_saved(make_controller):
+    controller = make_controller()
+
+    def act(dialog) -> None:
+        dialog.notify_checks[3].setChecked(True)
+        dialog.notify_checks[1].setChecked(True)
+
+    in_settings(controller, act)
+
+    assert storage.load().data.settings.default_notify_offsets_hours == [3, 1]
+
+
+def test_autostart_from_settings_uses_registry(make_controller):
+    controller = make_controller()
+
+    in_settings(controller, lambda dialog: dialog.autostart_check.setChecked(True))
+
+    assert winapi.is_autostart_enabled() is True
+
+
+def test_autostart_failure_puts_checkbox_back(make_controller, monkeypatch):
+    controller = make_controller()
+    monkeypatch.setattr(controller.tray, "showMessage", lambda *_args: None)
+
+    def fail(_enabled):
+        raise PermissionError("거부")
+
+    monkeypatch.setattr(winapi, "set_autostart", fail)
+    seen = []
+
+    def act(dialog) -> None:
+        dialog.autostart_check.setChecked(True)
+        seen.append(dialog.autostart_check.isChecked())
+
+    in_settings(controller, act)
+
+    assert seen == [False]
+
+
+def test_reset_position_from_settings(make_controller):
+    area = QApplication.primaryScreen().availableGeometry()
+    controller = make_controller(position={"x": area.left() + 30, "y": area.top() + 30})
+
+    in_settings(controller, lambda dialog: dialog.reset_position_button.click())
+
+    assert controller.overlay.frameGeometry().right() == area.right() - 16
+    assert storage.load().data.settings.position is None
+
+
+def test_settings_do_not_open_twice(make_controller):
+    controller = make_controller()
+    nested = []
+
+    def act(dialog) -> None:
+        controller.open_settings()
+        nested.append(controller._settings_dialog is dialog)
+
+    in_settings(controller, act)
+
+    assert nested == [True]
+
+
+def test_edge_widget_follows_opacity(make_controller):
+    controller = make_controller(display_mode=DisplayMode.EDGE)
+
+    controller.set_opacity(0.5)
+
+    assert controller.overlay._background.alpha() == 128
