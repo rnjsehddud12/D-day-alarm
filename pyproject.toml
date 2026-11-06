@@ -19,6 +19,9 @@ version = { attr = "dday_alarm.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+dday_alarm = ["templates.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # 모달 창이나 메뉴를 닫지 못한 GUI 테스트가 영원히 멈추지 않게 한다.

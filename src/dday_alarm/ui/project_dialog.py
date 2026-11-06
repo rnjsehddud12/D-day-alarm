@@ -1,6 +1,7 @@
 """프로젝트 추가/수정 창. 열 때 만들고 닫으면 없애서 평소에는 자원을 쓰지 않는다."""
 
 from dataclasses import replace
+from datetime import date
 
 from PySide6.QtCore import QDate, QDir, Qt
 from PySide6.QtWidgets import (
@@ -32,7 +33,8 @@ from dday_alarm.logic import (
     normalize_url,
     sorted_milestones,
 )
-from dday_alarm.models import Milestone, MilestoneKind, Project, Resource, ResourceType
+from dday_alarm.models import Category, Milestone, MilestoneKind, Project, Resource, ResourceType
+from dday_alarm.templates import Template, template_milestones
 from dday_alarm.ui import theme
 
 DIALOG_WIDTH = 640
@@ -47,9 +49,15 @@ TIME_FORMAT = "HH:mm"
 class MilestoneRow(QWidget):
     """단계 한 줄: 종류, 이름, 날짜, 시각, 삭제 버튼."""
 
-    def __init__(self, milestone: Milestone | None = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        milestone: Milestone | None = None,
+        parent: QWidget | None = None,
+        is_new: bool = False,
+    ) -> None:
         super().__init__(parent)
-        self.milestone_id = milestone.id if milestone else None
+        # 템플릿에서 만든 줄은 아직 저장된 마일스톤이 아니므로 id가 없다.
+        self.milestone_id = milestone.id if milestone and not is_new else None
 
         self.kind_combo = QComboBox()
         for kind, name in theme.MILESTONE_KIND_NAMES.items():
@@ -114,10 +122,17 @@ def _fit_scroll(scroll: QScrollArea, count: int) -> None:
 
 
 class ProjectDialog(QDialog):
-    def __init__(self, project: Project | None = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        project: Project | None = None,
+        parent: QWidget | None = None,
+        templates: list[Template] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_EDIT_PROJECT if project else theme.TEXT_NEW_PROJECT)
         self.setMinimumWidth(DIALOG_WIDTH)
+        self._templates = templates or []
+        self._category: Category | None = None
 
         self.name_edit = QLineEdit(project.name if project else "")
         self.name_edit.setPlaceholderText(theme.TEXT_FIELD_NAME_PLACEHOLDER)
@@ -130,6 +145,15 @@ class ProjectDialog(QDialog):
         color_row = self._build_color_row(project.color if project else None)
 
         form = QFormLayout()
+        # 템플릿은 새 프로젝트를 만들 때만 고른다. 수정 중에 고르면 기존 단계를 덮어쓴다.
+        if project is None and self._templates:
+            self.template_combo = QComboBox()
+            self.template_combo.addItem(theme.TEXT_NO_TEMPLATE, "")
+            for template in self._templates:
+                self.template_combo.addItem(template.name, template.id)
+            self.template_combo.setAccessibleName(theme.TEXT_TEMPLATE)
+            self.template_combo.currentIndexChanged.connect(self._on_template_chosen)
+            form.addRow(theme.TEXT_TEMPLATE, self.template_combo)
         form.addRow(theme.TEXT_FIELD_NAME, self.name_edit)
         form.addRow("", self.error_label)
         form.addRow(theme.TEXT_FIELD_COLOR, color_row)
@@ -192,8 +216,22 @@ class ProjectDialog(QDialog):
         section.addLayout(add_row)
         return section
 
-    def _add_milestone_row(self, milestone: Milestone | None) -> MilestoneRow:
-        row = MilestoneRow(milestone)
+    def _on_template_chosen(self, index: int) -> None:
+        """고른 템플릿의 단계로 바꾼다. "선택 안 함"을 고르면 기본 한 줄로 돌아간다."""
+        for row in list(self.milestone_rows):
+            self._remove_milestone_row(row)
+        template_id = self.template_combo.itemData(index)
+        template = next((item for item in self._templates if item.id == template_id), None)
+        self._category = template.category if template else None
+        if template is None:
+            self._add_milestone_row(None)
+            return
+        for values in template_milestones(template, date.today()):
+            milestone = Milestone(title=values.title, due=values.due, kind=values.kind)
+            self._add_milestone_row(milestone, is_new=True)
+
+    def _add_milestone_row(self, milestone: Milestone | None, is_new: bool = False) -> MilestoneRow:
+        row = MilestoneRow(milestone, is_new=is_new)
         row.remove_button.clicked.connect(lambda: self._remove_milestone_row(row))
         self.milestone_rows.append(row)
         self._milestone_rows.addWidget(row)
@@ -346,6 +384,7 @@ class ProjectDialog(QDialog):
             color=self.color_group.checkedButton().property("hex_color"),
             milestones=tuple(row.value() for row in self.milestone_rows),
             resources=tuple(self._resources_with_labels()),
+            category=self._category,
         )
 
     def _resources_with_labels(self) -> list[Resource]:

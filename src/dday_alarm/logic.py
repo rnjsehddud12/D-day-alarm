@@ -13,6 +13,7 @@ from typing import Any
 
 from dday_alarm.models import (
     AppData,
+    Category,
     Milestone,
     MilestoneKind,
     ProgressMode,
@@ -59,6 +60,7 @@ class ProjectInput:
     color: str
     milestones: tuple[MilestoneInput, ...] = ()
     resources: tuple[Resource, ...] | None = None  # None이면 기존 연결을 그대로 둔다.
+    category: Category | None = None  # 템플릿에서 정한 분류. None이면 바꾸지 않는다.
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +255,8 @@ def _clean_name(name: str) -> str:
 
 def add_project(data: AppData, values: ProjectInput) -> Project:
     project = Project(name=_clean_name(values.name), color=values.color)
+    if values.category is not None:
+        project.category = values.category
     _apply_milestones(project, values.milestones)
     if values.resources is not None:
         project.resources = list(values.resources)

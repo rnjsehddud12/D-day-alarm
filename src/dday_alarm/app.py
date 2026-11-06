@@ -61,6 +61,7 @@ from dday_alarm.models import (
     now_local,
 )
 from dday_alarm.notifier import notification_body, take_due_notifications
+from dday_alarm.templates import Template, load_templates
 from dday_alarm.ui import theme
 from dday_alarm.ui.archive_dialog import ArchiveDialog
 from dday_alarm.ui.detail_panel import DetailPanel
@@ -602,7 +603,7 @@ class AppController(QObject):
         if self._project_dialog is not None:
             self._project_dialog.activateWindow()
             return None
-        dialog = ProjectDialog(project)
+        dialog = ProjectDialog(project, templates=self._templates_for(project))
         self._project_dialog = dialog
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -612,6 +613,17 @@ class AppController(QObject):
             self._project_dialog = None
             dialog.deleteLater()
             self.shell.activate_panel()
+
+    @staticmethod
+    def _templates_for(project: Project | None) -> list[Template]:
+        # 창을 열 때만 읽어서 평소에는 메모리를 쓰지 않는다.
+        if project is not None:
+            return []
+        try:
+            return load_templates(storage.data_dir())
+        except (OSError, ValueError):
+            logger.exception("기본 템플릿을 읽지 못했습니다")
+            return []
 
     def _show_row_menu(self, project_id: str, position: QPoint) -> None:
         menu = QMenu()
