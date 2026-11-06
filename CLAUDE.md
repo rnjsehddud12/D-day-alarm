@@ -30,6 +30,9 @@ pip install -e ".[dev]"
 python -m dday_alarm          # 앱 실행
 pytest                        # 테스트
 ruff check . ; ruff format .  # 린트 + 포맷
+
+pip install -e ".[build]"     # 배포 빌드 도구 (PyInstaller)
+python scripts\build.py       # dist\DdayAlarm-<버전>-win64.zip 만들기
 ```
 
 개발 중 실제 데이터를 건드리지 않으려면 `$env:DDAY_ALARM_DATA_DIR = ".\.devdata"` 를 설정하고 실행합니다.

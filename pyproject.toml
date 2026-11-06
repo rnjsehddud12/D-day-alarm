@@ -12,6 +12,8 @@ dependencies = ["PySide6-Essentials"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-qt", "ruff"]
+# 배포용 exe 빌드에만 쓴다 (scripts\build.py).
+build = ["pyinstaller"]
 
 [tool.setuptools.dynamic]
 version = { attr = "dday_alarm.__version__" }
