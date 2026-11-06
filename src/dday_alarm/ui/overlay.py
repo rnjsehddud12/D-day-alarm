@@ -118,6 +118,7 @@ class OverlayWidget(QWidget):
         self._name_font = self._make_font(theme.FONT_FAMILY, 13, bold=True)
         self._title_font = self._make_font(theme.FONT_FAMILY, 12)
         self._dday_font = self._make_font(theme.FONT_FAMILY_DDAY, 12, bold=True)
+        self._dday_hangul_font = self._make_font(theme.FONT_FAMILY, 12, bold=True)
         self._more_font = self._make_font(theme.FONT_FAMILY, 11)
 
         self._pressed_empty = False
@@ -237,9 +238,15 @@ class OverlayWidget(QWidget):
         else:
             self.background_context_requested.emit(event.globalPos())
 
+    def _dday_font_for(self, label: str) -> QFont:
+        if theme.dday_font_family(label) == theme.FONT_FAMILY_DDAY:
+            return self._dday_font
+        return self._dday_hangul_font
+
     def _dday_rect(self, row: OverlayRow, y: int) -> QRectF:
         right = self.width() - PADDING - ROW_PADDING
-        width = QFontMetrics(self._dday_font).horizontalAdvance(row.label) + 2 * BADGE_PADDING
+        metrics = QFontMetrics(self._dday_font_for(row.label))
+        width = metrics.horizontalAdvance(row.label) + 2 * BADGE_PADDING
         return QRectF(right - width, y + (ROW_HEIGHT - BADGE_HEIGHT) / 2, width, BADGE_HEIGHT)
 
     def enterEvent(self, _event: QEvent) -> None:
@@ -381,7 +388,7 @@ class OverlayWidget(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(badge_color))
             painter.drawRoundedRect(area, BADGE_RADIUS, BADGE_RADIUS)
-        painter.setFont(self._dday_font)
+        painter.setFont(self._dday_font_for(row.label))
         painter.setPen(QColor(text_color))
         painter.drawText(area, Qt.AlignmentFlag.AlignCenter, row.label)
 

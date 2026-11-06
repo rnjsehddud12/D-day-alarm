@@ -209,6 +209,6 @@ class EdgeWidget(OverlayWidget):
         if badge_color is not None:
             painter.setBrush(QColor(badge_color))
             painter.drawRoundedRect(badge, 5, 5)
-        painter.setFont(self._dday_font)
+        painter.setFont(self._dday_font_for(tab_row.label))
         painter.setPen(QColor(text_color))
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, tab_row.label)

@@ -19,6 +19,21 @@ OVERLAY_ICON_COLOR = "#D7DCE2"
 OVERLAY_ICON_HOVER_RGBA = (255, 255, 255, 36)
 FONT_FAMILY = "Malgun Gothic"
 FONT_FAMILY_DDAY = "Consolas"
+# 한글 자모, 호환 자모, 완성형 음절
+HANGUL_RANGES = ((0x1100, 0x11FF), (0x3130, 0x318F), (0xAC00, 0xD7A3))
+
+
+def dday_font_family(text: str) -> str:
+    """숫자 글꼴로 그릴 글자의 글꼴. Consolas에는 한글이 없다.
+
+    한글을 Consolas로 그리면 Qt가 대체 글꼴을 찾느라 메모리를 약 28MB 더 쓴다(SPEC §10).
+    """
+    for char in text:
+        code = ord(char)
+        if any(start <= code <= end for start, end in HANGUL_RANGES):
+            return FONT_FAMILY
+    return FONT_FAMILY_DDAY
+
 
 # 임박도별 D-day (글자색, 배경색). 배경이 None이면 배지 없이 글자만 그린다.
 URGENCY_COLORS: dict[Urgency, tuple[str, str | None]] = {

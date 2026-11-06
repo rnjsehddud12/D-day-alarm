@@ -95,7 +95,7 @@ class MilestoneButton(QAbstractButton):
     def _paint_texts(self, painter: QPainter) -> None:
         left = NODE_CENTER_X + 14
         right_color = theme.URGENCY_COLORS[self.view.urgency][0]
-        painter.setFont(make_font(12, True, theme.FONT_FAMILY_DDAY))
+        painter.setFont(make_font(12, True, theme.dday_font_family(self.view.right)))
         right_width = painter.fontMetrics().horizontalAdvance(self.view.right)
         right_x = self.width() - right_width - 8
         if self.view.urgency in theme.URGENCY_BIG_COLORS:
@@ -246,7 +246,9 @@ class DetailPanel(QWidget):
 
     def _build_summary(self) -> QVBoxLayout:
         color = theme.URGENCY_BIG_COLORS.get(self.view.urgency, theme.OVERLAY_MUTED_COLOR)
-        big = TextLabel(self.view.label, 34, color, bold=True, family=theme.FONT_FAMILY_DDAY)
+        big = TextLabel(
+            self.view.label, 34, color, bold=True, family=theme.dday_font_family(self.view.label)
+        )
         summary = QVBoxLayout()
         summary.setSpacing(2)
         summary.setContentsMargins(4, 0, 4, 0)

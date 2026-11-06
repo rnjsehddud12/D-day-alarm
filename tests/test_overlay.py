@@ -87,6 +87,23 @@ def test_row_carries_milestone_title_label_and_urgency():
     assert item == OverlayRow("캡스톤", "#4F7CFF", "최종발표", "D-2", Urgency.URGENT, source.id)
 
 
+@pytest.mark.parametrize(
+    ("label", "family"),
+    [
+        ("D-2", theme.FONT_FAMILY_DDAY),
+        ("D-DAY", theme.FONT_FAMILY_DDAY),
+        ("3/5 · 60%", theme.FONT_FAMILY_DDAY),
+        ("—", theme.FONT_FAMILY_DDAY),
+        ("D+3 지남", theme.FONT_FAMILY),
+        ("D-DAY 2시간", theme.FONT_FAMILY),
+        (NO_DUE_LABEL, theme.FONT_FAMILY),
+    ],
+)
+def test_labels_with_hangul_avoid_consolas_font_fallback(label, family):
+    # Consolas로 한글을 그리면 대체 글꼴 탐색에 메모리를 약 28MB 더 쓴다.
+    assert theme.dday_font_family(label) == family
+
+
 def send_mouse(widget: OverlayWidget, kind: QEvent.Type, position: QPointF, button=None) -> None:
     button = Qt.MouseButton.LeftButton if button is None else button
     pressed = Qt.MouseButton.NoButton if kind is QEvent.Type.MouseMove else button

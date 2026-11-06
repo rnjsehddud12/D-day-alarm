@@ -61,7 +61,10 @@ class ProjectRow(ClickableFrame):
             bar_row.setSpacing(8)
             bar_row.addWidget(ProgressBar(view.progress.fraction, view.color), 1)
             text = TextLabel(
-                view.progress.text, 11, theme.OVERLAY_MUTED_COLOR, family=theme.FONT_FAMILY_DDAY
+                view.progress.text,
+                11,
+                theme.OVERLAY_MUTED_COLOR,
+                family=theme.dday_font_family(view.progress.text),
             )
             text.setMinimumWidth(PROGRESS_TEXT_WIDTH)
             text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

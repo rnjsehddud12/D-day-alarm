@@ -160,7 +160,7 @@ class TextLabel(QLabel):
 def make_dday_badge(label: str, urgency: Urgency, size: int = 12) -> QLabel:
     text_color, badge_color = theme.URGENCY_COLORS[urgency]
     badge = QLabel(label)
-    badge.setFont(make_font(size, True, theme.FONT_FAMILY_DDAY))
+    badge.setFont(make_font(size, True, theme.dday_font_family(label)))
     background = badge_color or "transparent"
     badge.setStyleSheet(
         f"color: {text_color}; background: {background}; border-radius: 5px; padding: 1px 6px"

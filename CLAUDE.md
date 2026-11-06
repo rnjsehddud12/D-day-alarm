@@ -96,6 +96,7 @@ D-day-alarm/
 - 보이는 창에 자식을 넣을 때는 바로 `show()`한다. Qt가 표시를 미뤄서 크기가 0으로 계산되고 창이 1px로 줄어든 적이 있다. 내용을 바꿀 때는 `setUpdatesEnabled(False)`로 중간 프레임을 막는다.
 - 패널 창은 열 때 만들고 닫으면 없앤다. 창이 뜬 직후에는 Enter가 오지 않을 수 있으니 이벤트만 믿지 말고 커서 위치를 확인한다.
 - 바깥 클릭은 `QApplication.activeWindow()`가 비었는지로 판단한다. 수정 창을 닫는 순간에도 활성 창이 잠깐 비므로 바로 판단하지 않는다.
+- 숫자 글꼴(Consolas)에 한글을 그리면 대체 글꼴 탐색에 메모리가 약 28MB 든다. 글꼴은 `theme.dday_font_family(text)`로 고른다.
 - 갱신: `QTimer`로 60초마다 다시 그린다(자정을 넘기거나 절전에서 깨어난 경우도 이것으로 처리).
 - 전체화면 감지: `shell32.SHQueryUserNotificationState` 결과가 `QUNS_BUSY(2)`, `QUNS_RUNNING_D3D_FULL_SCREEN(3)`, `QUNS_PRESENTATION_MODE(4)`이면 위젯을 숨긴다(2초 간격 폴링).
 - 열기: 폴더/파일은 `os.startfile`, URL은 `webbrowser.open`. 경로가 없으면 예외로 죽지 말고 항목에 "경로 없음" 표시.
