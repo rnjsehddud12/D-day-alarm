@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from dday_alarm import __version__, launcher, storage, winapi
+from dday_alarm.board import JobResult, set_job_result
 from dday_alarm.logic import (
     ProjectInput,
     add_project,
@@ -65,6 +66,7 @@ from dday_alarm.notifier import notification_body, take_due_notifications
 from dday_alarm.templates import Template, load_templates
 from dday_alarm.ui import theme
 from dday_alarm.ui.archive_dialog import ArchiveDialog
+from dday_alarm.ui.board_dialog import BoardDialog
 from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
@@ -72,7 +74,14 @@ from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.project_dialog import ProjectDialog
 from dday_alarm.ui.settings_dialog import SettingsDialog
 from dday_alarm.ui.shell import Mode, WidgetShell
-from dday_alarm.ui.views import DetailView, ProjectRowView, detail_view, list_rows, stored_rows
+from dday_alarm.ui.views import (
+    DetailView,
+    ProjectRowView,
+    board_columns,
+    detail_view,
+    list_rows,
+    stored_rows,
+)
 
 logger = logging.getLogger("dday_alarm")
 
@@ -193,6 +202,7 @@ class AppController(QObject):
         self._project_dialog: ProjectDialog | None = None
         self._archive_dialog: ArchiveDialog | None = None
         self._settings_dialog: SettingsDialog | None = None
+        self._board_dialog: BoardDialog | None = None
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
         self._shown_view: ProjectRowsOrDetail = None
@@ -200,6 +210,8 @@ class AppController(QObject):
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
         self.new_project_action.triggered.connect(self.open_new_project)
+        self.board_action = QAction(theme.TEXT_BOARD, self)
+        self.board_action.triggered.connect(self.open_board)
         self.archive_action = QAction(theme.TEXT_ARCHIVE_TITLE, self)
         self.archive_action.triggered.connect(self.open_archive)
         self.toggle_widget_action = QAction(theme.TEXT_HIDE_WIDGET, self)
@@ -245,6 +257,7 @@ class AppController(QObject):
         self.settings_action = QAction(theme.TEXT_SETTINGS, self)
         self.settings_action.triggered.connect(self.open_settings)
         self.menu.addAction(self.new_project_action)
+        self.menu.addAction(self.board_action)
         self.menu.addAction(self.archive_action)
         self.menu.addAction(self.toggle_widget_action)
         self.menu.addSeparator()
@@ -413,6 +426,7 @@ class AppController(QObject):
         content.edit_clicked.connect(lambda: self.open_edit_project(project_id))
         content.complete_clicked.connect(lambda: self.mark_project_done(project_id))
         content.archive_clicked.connect(lambda: self.archive(project_id))
+        content.job_result_clicked.connect(lambda result: self.set_job_result(project_id, result))
         content.delete_clicked.connect(lambda: self.confirm_delete_project(project_id))
         return content
 
@@ -652,9 +666,36 @@ class AppController(QObject):
     def _show_background_menu(self, position: QPoint) -> None:
         menu = QMenu()
         menu.addAction(theme.TEXT_NEW_PROJECT, self.open_new_project)
+        menu.addAction(theme.TEXT_BOARD, self.open_board)
         menu.addAction(theme.TEXT_ARCHIVE_TITLE, self.open_archive)
         menu.exec(position)
         menu.deleteLater()
+
+    def open_board(self) -> None:
+        if self._board_dialog is not None:
+            self._board_dialog.activateWindow()
+            return
+        dialog = BoardDialog(board_columns(self._data, now_local()))
+        opened: list[str] = []
+        # 카드를 누르면 보드를 닫고 그 프로젝트의 상세 패널을 연다.
+        dialog.project_clicked.connect(
+            lambda project_id: (opened.append(project_id), dialog.accept())
+        )
+        self._board_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._board_dialog = None
+            dialog.deleteLater()
+        if opened:
+            self.show_widget()
+            self.open_detail(opened[0])
+
+    def set_job_result(self, project_id: str, result: JobResult) -> None:
+        project = find_project(self._data, project_id)
+        if project is not None:
+            set_job_result(project, result)
+            self._after_data_change()
 
     def open_settings(self) -> None:
         if self._settings_dialog is not None:

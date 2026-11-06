@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from dday_alarm.board import JobResult
 from dday_alarm.models import ProgressMode, ResourceType
 from dday_alarm.ui import theme
 from dday_alarm.ui.drop import dropped_items
@@ -176,6 +177,7 @@ class DetailPanel(QWidget):
     archive_clicked = Signal()
     delete_clicked = Signal()
     items_dropped = Signal(list, QPoint)
+    job_result_clicked = Signal(object)
 
     def __init__(self, view: DetailView) -> None:
         super().__init__()
@@ -187,6 +189,8 @@ class DetailPanel(QWidget):
         body.setContentsMargins(12, 2, 12, 8)
         body.setSpacing(12)
         body.addLayout(self._build_summary())
+        if view.job_result is not None:
+            body.addLayout(self._build_job_result())
         if view.all_done:
             body.addWidget(self._build_all_done_banner())
         if view.progress is not None:
@@ -244,6 +248,22 @@ class DetailPanel(QWidget):
         summary.addWidget(big)
         summary.addWidget(TextLabel(self.view.line, 13, theme.OVERLAY_ICON_COLOR, elide=True))
         return summary
+
+    def _build_job_result(self) -> QHBoxLayout:
+        """최종 합격과 탈락만 직접 고른다. 나머지 전형 단계는 진행 단계로 정해진다."""
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 0, 4, 0)
+        row.addWidget(TextLabel(theme.TEXT_RESULT, 12, theme.OVERLAY_MUTED_COLOR))
+        row.addStretch(1)
+        self.result_buttons: dict[JobResult, FlatButton] = {}
+        for result, text in theme.JOB_RESULT_NAMES.items():
+            active = self.view.job_result is result
+            color = theme.OVERLAY_ADD_COLOR if active else theme.OVERLAY_MUTED_COLOR
+            button = FlatButton(text, color, theme.PANEL_BUTTON_BORDER if active else None, 11)
+            button.clicked.connect(lambda _=False, r=result: self.job_result_clicked.emit(r))
+            self.result_buttons[result] = button
+            row.addWidget(button)
+        return row
 
     def _build_all_done_banner(self) -> QFrame:
         banner = QFrame()

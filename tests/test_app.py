@@ -134,6 +134,7 @@ def test_tray_menu_is_short_and_settings_live_in_settings_window(controller):
 
     assert texts == [
         theme.TEXT_NEW_PROJECT,
+        theme.TEXT_BOARD,
         theme.TEXT_ARCHIVE_TITLE,
         theme.TEXT_HIDE_WIDGET,
         theme.TEXT_SETTINGS,
@@ -271,7 +272,7 @@ def test_right_click_on_background_offers_new_project(qapp):
 
     controller.overlay.background_context_requested.emit(QPoint(5, 6))
 
-    assert shown == [[theme.TEXT_NEW_PROJECT, theme.TEXT_ARCHIVE_TITLE]]
+    assert shown == [[theme.TEXT_NEW_PROJECT, theme.TEXT_BOARD, theme.TEXT_ARCHIVE_TITLE]]
     assert controller._data.projects[0].name == "우클릭으로 추가"
     controller.tray.hide()
     controller.overlay.deleteLater()

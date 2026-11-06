@@ -1,7 +1,8 @@
 """UI 문구와 색상 상수."""
 
+from dday_alarm.board import JobResult, JobStage
 from dday_alarm.logic import Urgency
-from dday_alarm.models import MilestoneKind, ResourceType
+from dday_alarm.models import Category, MilestoneKind, ResourceType
 
 APP_NAME = "D-day Alarm"
 
@@ -89,6 +90,13 @@ TEXT_OPEN_ALL = "모두 열기"
 TEXT_OPEN_ALL_MISSING = "경로 없음 {count}개는 열지 않았습니다"
 TEXT_ARCHIVE = "보관"
 TEXT_ARCHIVE_TITLE = "보관함"
+TEXT_BOARD = "지원 현황"
+TEXT_BOARD_HINT = "진행 중인 카드를 누르면 상세 패널이 열립니다."
+TEXT_BOARD_EMPTY = (
+    "분류가 '채용'인 프로젝트가 없습니다. 채용 템플릿을 쓰거나 수정 창에서 분류를 바꾸세요."
+)
+TEXT_RESULT = "결과"
+TEXT_FIELD_CATEGORY = "분류"
 TEXT_ARCHIVE_EMPTY = "완료하거나 보관한 프로젝트가 없습니다."
 TEXT_STATUS_DONE = "완료"
 TEXT_STATUS_ARCHIVED = "보관"
@@ -122,6 +130,24 @@ TEXT_NAME_REQUIRED = "이름을 입력하세요."
 TEXT_SAVE = "저장"
 TEXT_CANCEL = "취소"
 TEXT_COLOR_CUSTOM = "사용자 지정"
+JOB_STAGE_NAMES: dict[JobStage, str] = {
+    JobStage.APPLIED: "지원",
+    JobStage.DOCUMENT_PASSED: "서류 합격",
+    JobStage.INTERVIEW: "면접",
+    JobStage.OFFER: "최종 합격",
+    JobStage.REJECTED: "탈락",
+}
+JOB_RESULT_NAMES: dict[JobResult, str] = {
+    JobResult.PENDING: "진행 중",
+    JobResult.PASSED: "최종 합격",
+    JobResult.FAILED: "탈락",
+}
+CATEGORY_NAMES: dict[Category, str] = {
+    Category.GENERAL: "일반",
+    Category.JOB: "채용",
+    Category.EXAM: "시험",
+    Category.STUDY: "공부",
+}
 RESOURCE_TYPE_NAMES: dict[ResourceType, str] = {
     ResourceType.FOLDER: "폴더",
     ResourceType.FILE: "파일",

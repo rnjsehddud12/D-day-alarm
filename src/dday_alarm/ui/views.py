@@ -7,6 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
+from dday_alarm.board import JobResult, JobStage, board_groups, job_result
 from dday_alarm.logic import (
     DdayInfo,
     Progress,
@@ -24,7 +25,14 @@ from dday_alarm.logic import (
     stored_projects,
     urgency_for_days,
 )
-from dday_alarm.models import AppData, ProgressMode, Project, ProjectStatus, ResourceType
+from dday_alarm.models import (
+    AppData,
+    Category,
+    ProgressMode,
+    Project,
+    ProjectStatus,
+    ResourceType,
+)
 from dday_alarm.ui import theme
 
 
@@ -82,6 +90,7 @@ class DetailView:
     progress_mode: ProgressMode
     milestones: tuple[MilestoneView, ...]
     resources: tuple[ResourceView, ...]
+    job_result: JobResult | None = None  # 채용 프로젝트만 결과를 고른다.
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,4 +217,41 @@ def detail_view(
             )
             for resource in project.resources
         ),
+        job_result=job_result(project) if project.category is Category.JOB else None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class BoardCardView:
+    project_id: str
+    name: str
+    color: str
+    detail: str
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class BoardColumnView:
+    stage: JobStage
+    title: str
+    cards: tuple[BoardCardView, ...]
+
+
+def board_columns(data: AppData, now: datetime) -> tuple[BoardColumnView, ...]:
+    columns = []
+    for stage, projects in board_groups(data.projects).items():
+        cards = []
+        for project in projects:
+            info = dday_info(project, now)
+            active = project.status is ProjectStatus.ACTIVE
+            detail = _project_line(project, info, now)
+            if not active:
+                status = (
+                    theme.TEXT_STATUS_DONE
+                    if project.status is ProjectStatus.DONE
+                    else theme.TEXT_STATUS_ARCHIVED
+                )
+                detail = f"{status} · {detail}"
+            cards.append(BoardCardView(project.id, project.name, project.color, detail, active))
+        columns.append(BoardColumnView(stage, theme.JOB_STAGE_NAMES[stage], tuple(cards)))
+    return tuple(columns)

@@ -132,7 +132,11 @@ class ProjectDialog(QDialog):
         self.setWindowTitle(theme.TEXT_EDIT_PROJECT if project else theme.TEXT_NEW_PROJECT)
         self.setMinimumWidth(DIALOG_WIDTH)
         self._templates = templates or []
-        self._category: Category | None = None
+        self.category_combo = QComboBox()
+        for category, name in theme.CATEGORY_NAMES.items():
+            self.category_combo.addItem(name, category.value)
+        self.category_combo.setAccessibleName(theme.TEXT_FIELD_CATEGORY)
+        self._set_category(project.category if project else Category.GENERAL)
 
         self.name_edit = QLineEdit(project.name if project else "")
         self.name_edit.setPlaceholderText(theme.TEXT_FIELD_NAME_PLACEHOLDER)
@@ -157,6 +161,7 @@ class ProjectDialog(QDialog):
         form.addRow(theme.TEXT_FIELD_NAME, self.name_edit)
         form.addRow("", self.error_label)
         form.addRow(theme.TEXT_FIELD_COLOR, color_row)
+        form.addRow(theme.TEXT_FIELD_CATEGORY, self.category_combo)
         form.addRow(theme.TEXT_MILESTONES, self._build_milestone_section(project))
         form.addRow(theme.TEXT_RESOURCES, self._build_resource_section(project))
 
@@ -222,13 +227,16 @@ class ProjectDialog(QDialog):
             self._remove_milestone_row(row)
         template_id = self.template_combo.itemData(index)
         template = next((item for item in self._templates if item.id == template_id), None)
-        self._category = template.category if template else None
+        self._set_category(template.category if template else Category.GENERAL)
         if template is None:
             self._add_milestone_row(None)
             return
         for values in template_milestones(template, date.today()):
             milestone = Milestone(title=values.title, due=values.due, kind=values.kind)
             self._add_milestone_row(milestone, is_new=True)
+
+    def _set_category(self, category: Category) -> None:
+        self.category_combo.setCurrentIndex(self.category_combo.findData(category.value))
 
     def _add_milestone_row(self, milestone: Milestone | None, is_new: bool = False) -> MilestoneRow:
         row = MilestoneRow(milestone, is_new=is_new)
@@ -384,7 +392,7 @@ class ProjectDialog(QDialog):
             color=self.color_group.checkedButton().property("hex_color"),
             milestones=tuple(row.value() for row in self.milestone_rows),
             resources=tuple(self._resources_with_labels()),
-            category=self._category,
+            category=Category(self.category_combo.currentData()),
         )
 
     def _resources_with_labels(self) -> list[Resource]:

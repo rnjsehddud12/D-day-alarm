@@ -167,7 +167,7 @@ def test_switching_template_replaces_steps_and_none_restores_one_row(dialog):
 
     choose(dialog, "")
     assert len(dialog.milestone_rows) == 1
-    assert dialog.values().category is None
+    assert dialog.values().category is Category.GENERAL
 
 
 def test_values_carry_template_category(dialog):

@@ -60,7 +60,7 @@ class ProjectInput:
     color: str
     milestones: tuple[MilestoneInput, ...] = ()
     resources: tuple[Resource, ...] | None = None  # None이면 기존 연결을 그대로 둔다.
-    category: Category | None = None  # 템플릿에서 정한 분류. None이면 바꾸지 않는다.
+    category: Category | None = None  # None이면 바꾸지 않는다.
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +268,8 @@ def update_project(project: Project, values: ProjectInput) -> None:
     """입력에 없는 마일스톤은 지운다. 남은 마일스톤의 완료 상태와 알 수 없는 필드는 유지한다."""
     project.name = _clean_name(values.name)
     project.color = values.color
+    if values.category is not None:
+        project.category = values.category
     if values.resources is not None:
         project.resources = list(values.resources)
     _apply_milestones(project, values.milestones)
