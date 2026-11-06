@@ -461,5 +461,6 @@ def test_fullscreen_hides_edge_widget(make_controller, monkeypatch):
     monkeypatch.setattr("dday_alarm.winapi.is_fullscreen_active", lambda: True)
 
     controller.check_fullscreen()
+    controller.check_fullscreen()
 
     assert not controller.overlay.isVisible()

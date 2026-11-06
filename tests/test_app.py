@@ -679,9 +679,34 @@ def test_valid_saved_position():
 
 @pytest.fixture
 def fullscreen(monkeypatch):
+    """숨김 동작만 보는 테스트라 한 번 확인으로 숨긴다. 연속 확인은 따로 테스트한다."""
     state = {"active": False}
     monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: state["active"])
+    monkeypatch.setattr(app_module, "FULLSCREEN_CONFIRM_CHECKS", 1)
     return state
+
+
+def test_single_fullscreen_blip_does_not_hide_widget(controller, monkeypatch):
+    controller.start()
+    states = iter([True, False, True, False])
+    monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: next(states))
+
+    for _ in range(4):
+        controller.check_fullscreen()
+        assert controller.overlay.isVisible()
+
+
+def test_fullscreen_confirmed_twice_hides_and_ending_shows_immediately(controller, monkeypatch):
+    controller.start()
+    states = iter([True, True, False])
+    monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: next(states))
+
+    controller.check_fullscreen()
+    assert controller.overlay.isVisible()
+    controller.check_fullscreen()
+    assert not controller.overlay.isVisible()
+    controller.check_fullscreen()
+    assert controller.overlay.isVisible()
 
 
 def test_fullscreen_hides_widget_and_ending_it_brings_it_back(controller, fullscreen):

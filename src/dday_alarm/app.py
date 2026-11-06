@@ -79,6 +79,8 @@ ProjectRowsOrDetail = tuple[ProjectRowView, ...] | DetailView | None
 
 REFRESH_INTERVAL_MS = 60_000
 FULLSCREEN_CHECK_MS = 2_000
+# 한 번만 튀는 판정(2026-11-06 실제 로그에서 2초짜리가 있었다)으로 위젯이 깜빡이지 않게 한다.
+FULLSCREEN_CONFIRM_CHECKS = 2
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
 INSTANCE_CONNECT_TIMEOUT_MS = 1_000
 TRAY_ICON_SIZE = 64
@@ -267,6 +269,7 @@ class AppController(QObject):
         self._user_visible = True
         self._fullscreen_active = False
         self._show_over_fullscreen = False
+        self._fullscreen_streak = 0
         self.fullscreen_timer = QTimer(self)
         self.fullscreen_timer.setInterval(FULLSCREEN_CHECK_MS)
         self.fullscreen_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
@@ -540,6 +543,10 @@ class AppController(QObject):
 
     def check_fullscreen(self) -> None:
         active = winapi.is_fullscreen_active()
+        # 숨길 때만 연속으로 확인한다. 전체화면이 끝나면 바로 다시 보여준다.
+        self._fullscreen_streak = self._fullscreen_streak + 1 if active else 0
+        if active and self._fullscreen_streak < FULLSCREEN_CONFIRM_CHECKS:
+            return
         if active == self._fullscreen_active:
             return
         self._fullscreen_active = active
