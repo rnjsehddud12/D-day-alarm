@@ -45,6 +45,7 @@ from dday_alarm.logic import (
     find_project,
     resources_by_type,
     restore_project,
+    set_memo,
     set_milestone_done,
     set_pinned,
     set_progress_mode,
@@ -89,6 +90,7 @@ ProjectRowsOrDetail = tuple[ProjectRowView, ...] | DetailView | None
 
 REFRESH_INTERVAL_MS = 60_000
 FULLSCREEN_CHECK_MS = 2_000
+MEMO_SAVE_DELAY_MS = 800
 # 한 번만 튀는 판정(2026-11-06 실제 로그에서 2초짜리가 있었다)으로 위젯이 깜빡이지 않게 한다.
 FULLSCREEN_CONFIRM_CHECKS = 2
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
@@ -289,6 +291,11 @@ class AppController(QObject):
         self.fullscreen_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
         self.fullscreen_timer.timeout.connect(self.check_fullscreen)
 
+        # 글자마다 파일에 쓰지 않도록 입력을 멈춘 뒤에 저장한다.
+        self.memo_save_timer = QTimer(self, singleShot=True, interval=MEMO_SAVE_DELAY_MS)
+        self.memo_save_timer.timeout.connect(self._save)
+        QApplication.instance().aboutToQuit.connect(self.flush_pending_save)
+
     def _build_collapsed_view(self) -> None:
         """표시 방식에 맞는 접힌 위젯과 셸을 만든다."""
         settings = self._data.settings
@@ -427,6 +434,7 @@ class AppController(QObject):
         content.complete_clicked.connect(lambda: self.mark_project_done(project_id))
         content.archive_clicked.connect(lambda: self.archive(project_id))
         content.job_result_clicked.connect(lambda result: self.set_job_result(project_id, result))
+        content.memo_changed.connect(lambda memo: self.set_memo(project_id, memo))
         content.delete_clicked.connect(lambda: self.confirm_delete_project(project_id))
         return content
 
@@ -690,6 +698,18 @@ class AppController(QObject):
         if opened:
             self.show_widget()
             self.open_detail(opened[0])
+
+    def set_memo(self, project_id: str, memo: str) -> None:
+        """데이터에는 바로 넣고 저장만 미룬다. 그래서 패널을 다시 만들어도 내용을 잃지 않는다."""
+        project = find_project(self._data, project_id)
+        if project is not None and project.memo != memo:
+            set_memo(project, memo)
+            self.memo_save_timer.start()
+
+    def flush_pending_save(self) -> None:
+        if self.memo_save_timer.isActive():
+            self.memo_save_timer.stop()
+            self._save()
 
     def set_job_result(self, project_id: str, result: JobResult) -> None:
         project = find_project(self._data, project_id)

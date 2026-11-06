@@ -96,6 +96,8 @@ TEXT_BOARD_EMPTY = (
     "분류가 '채용'인 프로젝트가 없습니다. 채용 템플릿을 쓰거나 수정 창에서 분류를 바꾸세요."
 )
 TEXT_RESULT = "결과"
+TEXT_MEMO = "메모"
+TEXT_MEMO_PLACEHOLDER = "자유롭게 적어 두세요. 자동으로 저장됩니다."
 TEXT_FIELD_CATEGORY = "분류"
 TEXT_ARCHIVE_EMPTY = "완료하거나 보관한 프로젝트가 없습니다."
 TEXT_STATUS_DONE = "완료"

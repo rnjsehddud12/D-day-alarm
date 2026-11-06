@@ -213,6 +213,10 @@ def format_due(due: datetime, now: datetime) -> str:
     return f"{year}{local.month}월 {local.day}일 ({weekday}) {local:%H:%M}"
 
 
+def set_memo(project: Project, memo: str) -> None:
+    project.memo = memo
+
+
 def set_pinned(project: Project, pinned: bool) -> None:
     project.pinned = pinned
 

@@ -4,7 +4,7 @@
 """
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from dday_alarm.board import JobResult, JobStage, board_groups, job_result
@@ -91,6 +91,8 @@ class DetailView:
     milestones: tuple[MilestoneView, ...]
     resources: tuple[ResourceView, ...]
     job_result: JobResult | None = None  # 채용 프로젝트만 결과를 고른다.
+    # 메모가 바뀌어도 패널을 다시 만들지 않는다. 다시 만들면 입력 중인 커서가 사라진다.
+    memo: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +220,7 @@ def detail_view(
             for resource in project.resources
         ),
         job_result=job_result(project) if project.category is Category.JOB else None,
+        memo=project.memo,
     )
 
 

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QFrame,
     QHBoxLayout,
+    QPlainTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +35,7 @@ from dday_alarm.ui.widgets import (
 MILESTONE_ROW_HEIGHT = 46
 NODE_CENTER_X = 15
 RESOURCE_ICON_LEFT = 8
+MEMO_HEIGHT = 84
 
 
 def _divider() -> QFrame:
@@ -178,6 +180,7 @@ class DetailPanel(QWidget):
     delete_clicked = Signal()
     items_dropped = Signal(list, QPoint)
     job_result_clicked = Signal(object)
+    memo_changed = Signal(str)
 
     def __init__(self, view: DetailView) -> None:
         super().__init__()
@@ -198,6 +201,8 @@ class DetailPanel(QWidget):
             body.addLayout(self._build_timeline())
         body.addWidget(_divider())
         body.addLayout(self._build_resources())
+        body.addWidget(_divider())
+        body.addLayout(self._build_memo())
         body.addStretch(1)
         self.scroll = FitScrollArea(container)
 
@@ -346,6 +351,28 @@ class DetailPanel(QWidget):
             )
             self.resource_rows.append(row)
             section.addWidget(row)
+        return section
+
+    def _build_memo(self) -> QVBoxLayout:
+        self.memo_edit = QPlainTextEdit(self.view.memo)
+        self.memo_edit.setPlaceholderText(theme.TEXT_MEMO_PLACEHOLDER)
+        self.memo_edit.setAccessibleName(theme.TEXT_MEMO)
+        self.memo_edit.setFixedHeight(MEMO_HEIGHT)
+        self.memo_edit.setStyleSheet(
+            f"QPlainTextEdit {{ color: {theme.OVERLAY_TEXT_COLOR};"
+            " background: rgba(255, 255, 255, 13); border: 1px solid rgba(255, 255, 255, 31);"
+            " border-radius: 8px; padding: 4px }"
+        )
+        self.memo_edit.setFont(make_font(12))
+        self.memo_edit.textChanged.connect(
+            lambda: self.memo_changed.emit(self.memo_edit.toPlainText())
+        )
+        section = QVBoxLayout()
+        section.setSpacing(4)
+        label = TextLabel(theme.TEXT_MEMO, 12, theme.OVERLAY_MUTED_COLOR)
+        label.setContentsMargins(4, 0, 0, 0)
+        section.addWidget(label)
+        section.addWidget(self.memo_edit)
         return section
 
     def _build_actions(self) -> QHBoxLayout:
