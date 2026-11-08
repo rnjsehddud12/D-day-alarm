@@ -73,7 +73,7 @@
 
 ## v1.0 — 공유 준비
 
-- [x] PyInstaller로 단일 폴더 빌드 + 사용법을 넣은 zip (`python scripts\build.py`, 2026-11-06 0.3.0 첫 배포본)
+- [x] PyInstaller로 단일 폴더 빌드 + 사용법을 넣은 zip (`python scripts\build.py`, 2026-11-06 0.3.0 첫 배포본, 2026-11-08 0.3.1)
 - [ ] 앱 아이콘 (exe 파일 아이콘, 지금은 PyInstaller 기본 아이콘)
 - [ ] 데이터 내보내기/가져오기, 자동 백업(최근 N개)
 - [ ] README: 스크린샷, 설치 방법, 데이터 위치, 라이선스
