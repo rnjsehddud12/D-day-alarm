@@ -4,10 +4,10 @@ import logging
 import os
 import signal
 import sys
-import zlib
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
+from typing import Any
 
 from PySide6.QtCore import (
     QDir,
@@ -43,6 +43,8 @@ from PySide6.QtWidgets import (
 
 from dday_alarm import __version__, launcher, storage, winapi
 from dday_alarm.board import JobResult, set_job_result
+from dday_alarm.command_server import CommandServer
+from dday_alarm.ipc import command_server_name, instance_server_name
 from dday_alarm.logic import (
     ProjectInput,
     add_project,
@@ -108,12 +110,6 @@ INSTANCE_CONNECT_TIMEOUT_MS = 1_000
 TRAY_ICON_SIZE = 64
 LOG_FILE_NAME = "dday_alarm.log"
 LOG_MAX_BYTES = 256 * 1024
-
-
-def instance_server_name(directory: Path) -> str:
-    """데이터 폴더마다 인스턴스를 하나씩 둔다. 개발용 폴더로 띄운 앱은 실제 앱과 함께 돌 수 있다."""
-    checksum = zlib.crc32(str(directory.resolve()).encode("utf-8"))
-    return f"dday-alarm-{checksum:08x}"
 
 
 def instance_lock_path(name: str) -> str:
@@ -808,6 +804,36 @@ class AppController(QObject):
             # 창에 남은 값은 가져오기 전 설정이므로 닫는다.
             self._settings_dialog.accept()
 
+    def run_command(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Claude가 보낸 명령을 화면에서 바꾼 것과 똑같이 저장하고 다시 그린다 (SPEC §8)."""
+        # 처음 쓸 때만 불러와서 평소 메모리를 아낀다 (SPEC §10).
+        from dday_alarm.commands import CommandError, Context, execute, find_command
+
+        name = request.get("command")
+        context = Context(
+            self._data,
+            now_local(),
+            storage.data_dir(),
+            lambda: storage.backup_before_claude(self._data),
+        )
+        try:
+            command = find_command(name)
+            # 열린 수정 창을 저장하면 그사이 Claude가 바꾼 단계가 사라진다.
+            if not command.read_only and self._project_dialog is not None:
+                return {"error": theme.TEXT_CLAUDE_BUSY}
+            result = execute(context, name, request.get("arguments"))
+        except CommandError as error:
+            return {"error": str(error)}
+        except OSError as error:
+            logger.exception("Claude 변경 전 백업을 만들지 못했습니다")
+            return {"error": f"백업을 만들지 못해 바꾸지 않았습니다: {error}"}
+        if not command.read_only:
+            logger.info("Claude 명령 실행: %s", name)
+            self._selected &= {project.id for project in self._data.projects}
+            if not self._after_archive_change():
+                return {"error": theme.TEXT_SAVE_FAILED}
+        return {"result": result}
+
     def _import_blocked(self) -> bool:
         # 수정 중인 프로젝트가 사라지면 저장한 내용이 조용히 없어진다.
         if self._project_dialog is None:
@@ -922,10 +948,11 @@ class AppController(QObject):
             delete_project(self._data, project_id)
             self._after_archive_change()
 
-    def _after_archive_change(self) -> None:
-        self._after_data_change()
+    def _after_archive_change(self) -> bool:
+        saved = self._after_data_change()
         if self._archive_dialog is not None:
             self._archive_dialog.set_rows(stored_rows(self._data, now_local()))
+        return saved
 
     def attach_dropped(self, project_id: str, items: list, position: QPoint) -> None:
         """행에 놓았으면 그 프로젝트에, 아니면 어느 프로젝트에 연결할지 묻는다."""
@@ -1028,12 +1055,12 @@ class AppController(QObject):
         self.shell.activate_panel()
         return confirmed
 
-    def _after_data_change(self) -> None:
+    def _after_data_change(self) -> bool:
         # 선택이나 연결이 바뀌어도 값 비교로는 알 수 없으므로 패널을 항상 다시 만든다.
         self._shown_view = None
         self._update_missing_resources(find_project(self._data, self.shell.detail_id or ""))
         self.refresh()
-        self._save()
+        return self._save()
 
     def _on_overlay_moved(self, position: QPoint) -> None:
         current = self._data.settings.position or {}
@@ -1080,12 +1107,15 @@ class AppController(QObject):
         if self._settings_dialog is not None:
             self._settings_dialog.sync_autostart(actual)
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
+        """저장했으면 True. 실패는 여기서 알리므로 대부분의 호출은 결과를 보지 않아도 된다."""
         try:
             storage.save(self._data)
         except OSError:
             logger.exception("data.json을 저장하지 못했습니다")
             self.tray.showMessage(theme.APP_NAME, theme.TEXT_SAVE_FAILED)
+            return False
+        return True
 
 
 def load_data_or_notify() -> AppData | None:
@@ -1187,4 +1217,6 @@ def run() -> int:
     controller = AppController(data)
     instance.activated.connect(controller.on_second_launch)
     controller.start()
+    commands = CommandServer(command_server_name(storage.data_dir()), controller.run_command)
+    commands.start()
     return app.exec()

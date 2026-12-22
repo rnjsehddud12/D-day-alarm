@@ -56,6 +56,10 @@ D-day-alarm/
 │  ├─ launcher.py        # 폴더/파일/URL 열기 (os.startfile, webbrowser)
 │  ├─ winapi.py          # ctypes로 쓰는 Windows API (전체화면 감지 등)
 │  ├─ notifier.py        # 알림 시점 계산                                      ← Qt 금지
+│  ├─ commands.py        # Claude가 쓰는 명령(도구)의 정의와 실행               ← Qt 금지
+│  ├─ mcp_server.py      # Claude가 실행하는 MCP 서버 (표준 입출력)             ← Qt 금지
+│  ├─ ipc.py             # MCP 서버 → 켜진 앱 통신 (이름 있는 파이프)           ← Qt 금지
+│  ├─ command_server.py  # 앱 쪽에서 명령을 받는 QLocalServer
 │  └─ ui/
 │     ├─ theme.py        # 색상, 폰트, 문구 상수
 │     ├─ views.py        # 화면에 그릴 값 계산                                 ← Qt 금지
@@ -73,7 +77,7 @@ D-day-alarm/
 ## 아키텍처 규칙 (반드시 지킬 것)
 
 1. **`models.py`, `storage.py`, `logic.py`는 PySide6를 import하지 않는다.**
-   순수 Python으로 유지해야 단위 테스트가 쉽고, 나중에 MCP 서버(v1.x)가 같은 코드를 재사용할 수 있다.
+   순수 Python으로 유지해야 단위 테스트가 쉽고, MCP 서버(`mcp_server.py`)가 Qt 없이 같은 코드를 쓴다. `commands.py`, `ipc.py`, `mcp_server.py`도 마찬가지다.
 2. **UI는 데이터를 직접 수정하지 않는다.** UI → (`logic`/`storage`의 함수 호출) → 저장 → UI 갱신 순서로 흐른다.
 3. **Windows 전용 호출은 `launcher.py`와 `winapi.py`에만** 둔다. 다른 모듈에 `ctypes`, `os.startfile`, 레지스트리 코드를 흩뿌리지 않는다.
 4. **데이터는 사람이 읽을 수 있는 JSON 한 파일**(`%APPDATA%\DdayAlarm\data.json`)에 저장한다.
@@ -83,7 +87,7 @@ D-day-alarm/
 5. **시간 처리**: 마감은 시각까지 저장한다(ISO 8601, 로컬 오프셋 포함, 예: `2026-11-20T17:00:00+09:00`).
    `datetime.now().astimezone()`을 기준으로 한다. 날짜만 입력하면(수정 창의 "시각" 꺼짐) 23:59로 저장하고 화면에서 시각을 숨긴다. 시각을 켜면 00:00부터 고른다.
    D-day는 **달력 날짜 차이**로 계산한다(시각 차이 아님). 세부 규칙은 `docs/SPEC.md` §4 참고.
-6. **네트워크 호출 금지 (v0.3 이전)**. 채용 사이트 스크래핑은 범위 밖이다.
+6. **네트워크 호출 금지**. Claude 연결도 로컬 파이프만 쓰고 AI API를 부르지 않는다. 채용 사이트 스크래핑은 범위 밖이다.
 7. **자원을 아낀다.** 부팅 후 항상 켜져 있는 앱이다. 폴링, 타이머, 효과, 의존성을 추가할 때는 `docs/SPEC.md` §10의 목표와 원칙을 지키고 `scripts\measure_resources.ps1`로 확인한다.
 
 ## PySide6 / Windows 구현 메모
@@ -124,5 +128,5 @@ D-day-alarm/
 ## 현재 상태
 
 - 단계: **v0.3 구현 완료(URL 제목 자동 입력만 보류), 사용자가 직접 써 보는 중 (2026-11-06~).** v0.1의 5b번(자동 실행 재부팅 확인), 8번(리소스가 실제로 열리는지), 9번(SPEC §9 수동 확인, 일주일 사용)이 남아 있다.
-- 네트워크/API 작업(URL 제목 자동 입력, v1.x MCP 등)은 후순위. 사용자가 먼저 꺼내기 전에는 시작하지 않는다.
+- 네트워크/API 작업(URL 제목 자동 입력 등)은 후순위. 사용자가 먼저 꺼내기 전에는 시작하지 않는다.
 - 다음 할 일: 사용 피드백을 받아 고치고 `docs/ROADMAP.md`에 체크와 피드백을 기록한 뒤 v1.0. 예시 데이터는 `scripts\make_sample_data.py`로 만든다.

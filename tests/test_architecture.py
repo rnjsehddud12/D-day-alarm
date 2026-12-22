@@ -13,7 +13,7 @@ def modules_loaded_after_import(module: str) -> set[str]:
     return set(result.stdout.split())
 
 
-@pytest.mark.parametrize("module", ["models", "storage", "logic"])
+@pytest.mark.parametrize("module", ["models", "storage", "logic", "commands", "ipc"])
 def test_pure_modules_do_not_load_qt(module):
     assert "PySide6" not in modules_loaded_after_import(f"dday_alarm.{module}")
 

@@ -10,6 +10,7 @@ Windows 화면 우측 상단에 항상 떠 있는 **마감일이 달린 프로�
 - 컴퓨터를 켜면 콘솔 창 없이 자동으로 실행되도록 설정할 수 있습니다
 - 항상 켜 두어도 부담이 없도록 자원을 아낍니다 (메모리 약 30MB, 유휴 CPU 0.05% 이하)
 - 하루 한 번 자동으로 백업하고, 데이터를 파일로 내보내거나 가져올 수 있습니다
+- Claude에게 말해서 일정, 단계, 폴더와 링크를 추가하고 고칠 수 있습니다
 
 > 개발 중입니다 (v0.2). 기획: [docs/SPEC.md](docs/SPEC.md) · 진행: [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -45,6 +46,24 @@ python -m dday_alarm
 | 데이터 내보내기, 가져오기 (백업에서 되돌리기 포함) | 트레이 아이콘 우클릭 → 설정 → 데이터 |
 | 종료 | 트레이 아이콘 우클릭 → 종료 |
 
+## Claude와 연결
+
+Claude Code에 한 번 등록하면 평소 대화로 일정을 다룰 수 있습니다. 앱이 API를 따로 호출하지 않으므로 API 키가 필요 없습니다.
+프로젝트 폴더에서 PowerShell로 실행합니다.
+
+```powershell
+claude mcp add --scope user dday-alarm -- "$PWD\.venv\Scripts\python.exe" -m dday_alarm.mcp_server
+```
+
+새 대화를 열고 이렇게 말해 보세요.
+
+- "D-day에 토익 시험 1월 20일로 추가하고, 그때까지 공부 로드맵도 채워 줘"
+- "캡스톤에 C:\work\capstone 폴더랑 이 링크 연결해 줘"
+- "이번 주에 끝낼 일 뭐 있어?"
+
+삭제하거나 메모를 덮어쓰기 전 상태는 자동으로 백업됩니다. 되돌리려면 설정 → 데이터 → 가져오기에서 `before-claude-…` 파일을 고릅니다.
+프로젝트 폴더를 옮기면 `claude mcp remove --scope user dday-alarm` 뒤에 다시 등록합니다. 해제할 때도 같은 명령을 씁니다.
+
 ## 데이터 위치
 
 모두 `%APPDATA%\DdayAlarm`에 있습니다.
@@ -53,6 +72,7 @@ python -m dday_alarm
 - `data.json.bak`: 직전 저장 내용
 - `backups\data-<날짜>.json`: 그날 처음 바뀌기 전 상태 (하루 하나, 최근 10개)
 - `backups\before-import-<시각>.json`: 가져오기 직전 상태 (최근 10개)
+- `backups\before-claude-<시각>.json`: Claude가 지우거나 메모를 덮어쓰기 직전 상태 (최근 10개)
 - `data.corrupt-<시각>.json`: 읽을 수 없어서 옮겨 둔 파일
 - `dday_alarm.log`: 오류 기록 (최대 256KB)
 

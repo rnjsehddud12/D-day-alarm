@@ -1,6 +1,7 @@
 """Windows 전용 호출. 레지스트리와 ctypes 코드는 이 모듈에만 둔다."""
 
 import ctypes
+import os
 import sys
 import winreg
 from ctypes import wintypes
@@ -10,6 +11,7 @@ from pathlib import Path
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_VALUE = "DdayAlarm"
 ASFW_ANY = 0xFFFFFFFF
+PIPE_ROOT = "\\\\.\\pipe\\"
 # SHQueryUserNotificationState 결과: 전체화면 앱, Direct3D 전체화면, 프레젠테이션 모드
 QUNS_FULLSCREEN_STATES = (2, 3, 4)
 
@@ -25,6 +27,11 @@ def is_fullscreen_active() -> bool:
     state = ctypes.c_int()
     result = _shell32().SHQueryUserNotificationState(ctypes.byref(state))
     return result == 0 and state.value in QUNS_FULLSCREEN_STATES
+
+
+def pipe_names() -> set[str]:
+    """열려 있는 파이프 이름. 연결하지 않고 앱이 켜져 있는지 알 수 있다."""
+    return set(os.listdir(PIPE_ROOT))
 
 
 def allow_foreground() -> None:

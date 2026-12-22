@@ -228,6 +228,7 @@ TEXT_IMPORT_INVALID = (
 )
 TEXT_IMPORT_FAILED = "가져오지 못했습니다. 지금 데이터는 그대로입니다.\n{error}"
 TEXT_IMPORT_BUSY = "열려 있는 프로젝트 창을 먼저 닫아 주세요."
+TEXT_CLAUDE_BUSY = "앱에 프로젝트 창이 열려 있어 바꾸지 않았습니다. 창을 닫고 다시 시도하세요."
 TEXT_QUIT = "종료"
 TEXT_SAVE_FAILED = "저장하지 못했습니다. 앱을 다시 켜면 이번 변경 내용이 사라집니다."
 TEXT_AUTOSTART_FAILED = "컴퓨터 시작 시 실행 설정을 바꾸지 못했습니다."

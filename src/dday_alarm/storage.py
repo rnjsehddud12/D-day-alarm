@@ -17,9 +17,10 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 4
 DATA_DIR_ENV = "DDAY_ALARM_DATA_DIR"
 BACKUP_DIR_NAME = "backups"
-BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전)마다 남기는 개수
+BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전, Claude 변경 전)마다 남기는 개수
 DAILY_BACKUP_PREFIX = "data-"
 IMPORT_BACKUP_PREFIX = "before-import-"
+CLAUDE_BACKUP_PREFIX = "before-claude-"
 
 
 def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
@@ -131,12 +132,21 @@ def read_export(source: Path) -> AppData:
 
 def backup_before_import(data: AppData) -> Path:
     """가져오기로 바뀌기 직전 상태를 남긴다. 실패하면 OSError가 올라가므로 가져오지 않아야 한다."""
+    return _backup_now(data, IMPORT_BACKUP_PREFIX)
+
+
+def backup_before_claude(data: AppData) -> Path:
+    """Claude가 지우거나 덮어쓰기 직전 상태를 남긴다. 실패하면 OSError가 올라간다."""
+    return _backup_now(data, CLAUDE_BACKUP_PREFIX)
+
+
+def _backup_now(data: AppData, prefix: str) -> Path:
     directory = backup_dir()
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    target = directory / f"{IMPORT_BACKUP_PREFIX}{stamp}.json"
+    target = directory / f"{prefix}{stamp}.json"
     _write_atomic(data, target)
-    _prune_backups(IMPORT_BACKUP_PREFIX)
+    _prune_backups(prefix)
     return target
 
 
