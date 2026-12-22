@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 4
 DATA_DIR_ENV = "DDAY_ALARM_DATA_DIR"
+BACKUP_DIR_NAME = "backups"
+BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전)마다 남기는 개수
+DAILY_BACKUP_PREFIX = "data-"
+IMPORT_BACKUP_PREFIX = "before-import-"
 
 
 def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
@@ -57,6 +61,10 @@ MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
 _INVALID_CONTENT_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
 
 
+class InvalidDataError(ValueError):
+    """가져오려는 파일이 이 앱의 데이터가 아니거나 내용이 잘못되었다."""
+
+
 @dataclass(slots=True)
 class LoadResult:
     data: AppData = field(default_factory=AppData)
@@ -74,6 +82,10 @@ def data_dir() -> Path:
 
 def data_path() -> Path:
     return data_dir() / "data.json"
+
+
+def backup_dir() -> Path:
+    return data_dir() / BACKUP_DIR_NAME
 
 
 def load() -> LoadResult:
@@ -101,6 +113,36 @@ def save(data: AppData) -> None:
     """임시 파일에 다 쓴 뒤 교체한다. 실패하면 OSError가 올라가고 기존 data.json은 그대로다."""
     path = data_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(data, path, before_replace=_keep_previous)
+
+
+def export_data(data: AppData, target: Path) -> None:
+    """data.json과 같은 형식으로 다른 곳에 저장한다. 실패하면 OSError가 올라간다."""
+    _write_atomic(data, target)
+
+
+def read_export(source: Path) -> AppData:
+    """내보낸 파일이나 백업을 읽는다. 사용자의 파일이므로 잘못되었어도 옮기거나 고치지 않는다."""
+    try:
+        return _parse(source.read_text(encoding="utf-8-sig"))
+    except _INVALID_CONTENT_ERRORS as error:
+        raise InvalidDataError(str(error)) from error
+
+
+def backup_before_import(data: AppData) -> Path:
+    """가져오기로 바뀌기 직전 상태를 남긴다. 실패하면 OSError가 올라가므로 가져오지 않아야 한다."""
+    directory = backup_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    target = directory / f"{IMPORT_BACKUP_PREFIX}{stamp}.json"
+    _write_atomic(data, target)
+    _prune_backups(IMPORT_BACKUP_PREFIX)
+    return target
+
+
+def _write_atomic(
+    data: AppData, path: Path, before_replace: Callable[[Path], None] | None = None
+) -> None:
     tmp_path = path.with_name(path.name + ".tmp")
     payload = {"schema_version": SCHEMA_VERSION, **data.to_dict()}
     try:
@@ -109,11 +151,49 @@ def save(data: AppData) -> None:
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
-        if path.exists():
-            shutil.copy2(path, path.with_name(path.name + ".bak"))
+        if before_replace is not None:
+            before_replace(path)
         os.replace(tmp_path, path)
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def _keep_previous(path: Path) -> None:
+    if not path.exists():
+        return
+    shutil.copy2(path, path.with_name(path.name + ".bak"))
+    try:
+        _backup_daily(path)
+    except OSError:
+        # 백업을 못 했다고 사용자의 변경까지 잃으면 안 된다.
+        logger.exception("날짜별 백업을 만들지 못했습니다")
+
+
+def _backup_daily(path: Path) -> None:
+    """그날 처음 저장할 때, 바뀌기 전 내용을 하루 하나씩 남긴다."""
+    directory = backup_dir()
+    target = directory / f"{DAILY_BACKUP_PREFIX}{datetime.now():%Y%m%d}.json"
+    if target.exists():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    # 복사하다 멈춘 파일이 정상 백업으로 보이지 않게 한다.
+    tmp_path = target.with_name(target.name + ".tmp")
+    try:
+        shutil.copy2(path, tmp_path)
+        os.replace(tmp_path, target)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    _prune_backups(DAILY_BACKUP_PREFIX)
+
+
+def _prune_backups(prefix: str) -> None:
+    # 앱이 만든 이름만 지운다. 이름에 날짜가 있어서 이름순이 곧 시간순이다.
+    backups = sorted(backup_dir().glob(f"{prefix}[0-9]*.json"))
+    for old in backups[:-BACKUP_KEEP]:
+        try:
+            old.unlink()
+        except OSError:
+            logger.warning("오래된 백업을 지우지 못했습니다: %s", old)
 
 
 def _parse(text: str) -> AppData:

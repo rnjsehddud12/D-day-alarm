@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from dday_alarm.models import DisplayMode, Settings
+from dday_alarm.storage import BACKUP_KEEP
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import SCROLL_ROWS
 
@@ -51,6 +52,8 @@ class SettingsDialog(QDialog):
     notify_offsets_changed = Signal(list)
     autostart_changed = Signal(bool)
     reset_position_clicked = Signal()
+    export_clicked = Signal()
+    import_clicked = Signal()
 
     def __init__(self, settings: Settings, autostart: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -142,6 +145,18 @@ class SettingsDialog(QDialog):
         reset_row.addWidget(self.reset_position_button)
         reset_row.addStretch(1)
 
+        self.export_button = QPushButton(theme.TEXT_EXPORT, autoDefault=False)
+        self.export_button.clicked.connect(self.export_clicked)
+        self.import_button = QPushButton(theme.TEXT_IMPORT, autoDefault=False)
+        self.import_button.clicked.connect(self.import_clicked)
+        data_buttons = QHBoxLayout()
+        data_buttons.addWidget(self.export_button)
+        data_buttons.addWidget(self.import_button)
+        data_buttons.addStretch(1)
+        data_rows = QVBoxLayout()
+        data_rows.addLayout(data_buttons)
+        data_rows.addWidget(QLabel(theme.TEXT_BACKUP_HINT.format(count=BACKUP_KEEP)))
+
         form = QFormLayout()
         form.addRow(theme.TEXT_DISPLAY_MODE, mode_row)
         form.addRow(theme.TEXT_MAX_VISIBLE, count_rows)
@@ -152,6 +167,7 @@ class SettingsDialog(QDialog):
         form.addRow(theme.TEXT_NOTIFY, notify_row)
         form.addRow("", self.autostart_check)
         form.addRow(theme.TEXT_POSITION, reset_row)
+        form.addRow(theme.TEXT_DATA, data_rows)
 
         self.close_button = QPushButton(theme.TEXT_CLOSE_WINDOW, default=True)
         self.close_button.clicked.connect(self.accept)

@@ -9,7 +9,16 @@ from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 
-from PySide6.QtCore import QDir, QLockFile, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QDir,
+    QLockFile,
+    QObject,
+    QPoint,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -25,6 +34,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QMenu,
     QMessageBox,
     QSystemTrayIcon,
@@ -334,6 +344,11 @@ class AppController(QObject):
         self.edge_mode_action.setChecked(enabled)
         mode = DisplayMode.EDGE if enabled else DisplayMode.FLOATING
         update_settings(self._data, display_mode=mode)
+        self._rebuild_collapsed_view()
+        self._save()
+
+    def _rebuild_collapsed_view(self) -> None:
+        """표시 방식이나 데이터 전체가 바뀌었을 때 접힌 위젯과 셸을 새로 만든다."""
         was_visible = self.shell.is_visible()
         old_overlay, old_shell = self.overlay, self.shell
         old_shell.collapse()
@@ -344,7 +359,6 @@ class AppController(QObject):
         old_overlay.hide()
         old_overlay.deleteLater()
         old_shell.deleteLater()
-        self._save()
 
     def start(self) -> None:
         # 알림은 트레이 아이콘이 보여야 뜨므로 먼저 띄운다.
@@ -593,8 +607,12 @@ class AppController(QObject):
             self.shell.set_visible(visible)
 
     def set_hide_on_fullscreen(self, enabled: bool) -> None:
-        self.hide_on_fullscreen_action.setChecked(enabled)
         update_settings(self._data, hide_on_fullscreen=enabled)
+        self._apply_hide_on_fullscreen(enabled)
+        self._save()
+
+    def _apply_hide_on_fullscreen(self, enabled: bool) -> None:
+        self.hide_on_fullscreen_action.setChecked(enabled)
         if enabled:
             self.fullscreen_timer.start()
             self.check_fullscreen()
@@ -603,7 +621,6 @@ class AppController(QObject):
             self._fullscreen_active = False
             self._show_over_fullscreen = False
             self._apply_fullscreen_visibility()
-        self._save()
 
     def toggle_widget(self) -> None:
         if self.shell.is_visible():
@@ -737,12 +754,126 @@ class AppController(QObject):
         dialog.notify_offsets_changed.connect(self.set_notify_offsets)
         dialog.autostart_changed.connect(self.set_autostart)
         dialog.reset_position_clicked.connect(self.reset_position)
+        dialog.export_clicked.connect(self.export_data)
+        dialog.import_clicked.connect(self.import_data)
         self._settings_dialog = dialog
         try:
             dialog.exec()
         finally:
             self._settings_dialog = None
             dialog.deleteLater()
+
+    def export_data(self) -> None:
+        path = self._choose_export_path()
+        if path is None:
+            return
+        try:
+            storage.export_data(self._data, path)
+        except OSError as error:
+            logger.exception("데이터를 내보내지 못했습니다")
+            self._show_message(theme.TEXT_EXPORT_FAILED.format(error=error), warning=True)
+            return
+        self._show_message(theme.TEXT_EXPORT_DONE.format(path=path))
+
+    def import_data(self) -> None:
+        """고른 파일로 전체를 바꾼다. 새 데이터가 디스크에 저장된 뒤에만 화면을 바꾼다."""
+        if self._import_blocked():
+            return
+        path = self._choose_import_path()
+        if path is None:
+            return
+        try:
+            incoming = storage.read_export(path)
+        except storage.InvalidDataError as error:
+            logger.warning("가져올 수 없는 파일입니다: %s", error)
+            self._show_message(theme.TEXT_IMPORT_INVALID.format(path=path), warning=True)
+            return
+        except OSError as error:
+            logger.exception("가져올 파일을 읽지 못했습니다")
+            self._show_message(theme.TEXT_IMPORT_FAILED.format(error=error), warning=True)
+            return
+        # 확인창이 떠 있는 동안에도 트레이 메뉴로 프로젝트 창을 열 수 있어서 다시 확인한다.
+        if not self._confirm_import(path, incoming) or self._import_blocked():
+            return
+        try:
+            backup = storage.backup_before_import(self._data)
+            storage.save(incoming)
+        except OSError as error:
+            logger.exception("데이터를 가져오지 못했습니다")
+            self._show_message(theme.TEXT_IMPORT_FAILED.format(error=error), warning=True)
+            return
+        self._replace_data(incoming)
+        self._show_message(theme.TEXT_IMPORT_DONE.format(path=backup))
+        if self._settings_dialog is not None:
+            # 창에 남은 값은 가져오기 전 설정이므로 닫는다.
+            self._settings_dialog.accept()
+
+    def _import_blocked(self) -> bool:
+        # 수정 중인 프로젝트가 사라지면 저장한 내용이 조용히 없어진다.
+        if self._project_dialog is None:
+            return False
+        self._show_message(theme.TEXT_IMPORT_BUSY, warning=True)
+        return True
+
+    def _replace_data(self, data: AppData) -> None:
+        self.memo_save_timer.stop()  # 이전 데이터의 메모는 가져오기 전 백업에 들어 있다.
+        self._data = data
+        self._selected.clear()
+        self._missing_resources.clear()
+        self._notified_project_id = None
+        self._shown_view = None
+        settings = data.settings
+        self.always_on_top_action.setChecked(settings.always_on_top)
+        self.dday_minutes_action.setChecked(settings.dday_show_minutes)
+        self.edge_mode_action.setChecked(settings.display_mode is DisplayMode.EDGE)
+        self._rebuild_collapsed_view()
+        self._apply_hide_on_fullscreen(settings.hide_on_fullscreen)
+        if self._archive_dialog is not None:
+            self._archive_dialog.set_rows(stored_rows(self._data, now_local()))
+        self.refresh()
+
+    def _choose_export_path(self) -> Path | None:
+        documents = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation
+        )
+        name = theme.TEXT_EXPORT_FILE_NAME.format(date=now_local().strftime("%Y%m%d"))
+        path, _ = QFileDialog.getSaveFileName(
+            self._settings_dialog,
+            theme.TEXT_EXPORT,
+            str(Path(documents) / name),
+            theme.TEXT_DATA_FILE_FILTER,
+        )
+        return Path(path) if path else None
+
+    def _choose_import_path(self) -> Path | None:
+        # 자동 백업을 바로 고를 수 있게 백업 폴더에서 시작한다.
+        path, _ = QFileDialog.getOpenFileName(
+            self._settings_dialog,
+            theme.TEXT_IMPORT,
+            str(storage.backup_dir()),
+            theme.TEXT_DATA_FILE_FILTER,
+        )
+        return Path(path) if path else None
+
+    def _confirm_import(self, path: Path, incoming: AppData) -> bool:
+        text = theme.TEXT_IMPORT_CONFIRM.format(
+            path=path, current=len(self._data.projects), incoming=len(incoming.projects)
+        )
+        box = QMessageBox(
+            QMessageBox.Icon.Warning, theme.APP_NAME, text, parent=self._settings_dialog
+        )
+        import_button = box.addButton(theme.TEXT_IMPORT, QMessageBox.ButtonRole.DestructiveRole)
+        cancel_button = box.addButton(theme.TEXT_CANCEL, QMessageBox.ButtonRole.RejectRole)
+        # 실수로 Enter를 눌러도 바뀌지 않게 한다.
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        confirmed = box.clickedButton() is import_button
+        box.deleteLater()
+        return confirmed
+
+    def _show_message(self, text: str, warning: bool = False) -> None:
+        show = QMessageBox.warning if warning else QMessageBox.information
+        show(self._settings_dialog, theme.APP_NAME, text)
 
     def set_max_visible(self, count: int) -> None:
         update_settings(self._data, max_visible=count)
