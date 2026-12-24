@@ -26,9 +26,9 @@ from dday_alarm.models import (
 from dday_alarm.ui import shell as shell_module
 from dday_alarm.ui import theme
 from dday_alarm.ui.detail_panel import DetailPanel
-from dday_alarm.ui.expanded_list import ExpandedList
+from dday_alarm.ui.expanded_list import MIN_HEIGHT, ExpandedList
 from dday_alarm.ui.overlay import SCROLL_ROWS
-from dday_alarm.ui.shell import PANEL_WIDTH, Mode, PanelWindow
+from dday_alarm.ui.shell import LIST_PANEL_WIDTH, PANEL_WIDTH, Mode, PanelWindow
 
 
 def project(name: str, *days: float, **fields) -> Project:
@@ -267,9 +267,15 @@ def test_panel_keeps_right_edge_at_widget_and_stays_on_screen(controller):
     controller.shell.show_list(pinned=True)
     panel = controller.shell.panel
 
-    assert panel.width() == PANEL_WIDTH
-    assert panel.frameGeometry().right() == controller.overlay.frameGeometry().right()
+    right = controller.overlay.frameGeometry().right()
+    assert panel.width() == LIST_PANEL_WIDTH
+    assert panel.frameGeometry().right() == right
     assert panel.frameGeometry().top() == controller.overlay.frameGeometry().top()
+
+    controller.open_detail(controller._data.projects[0].id)
+
+    assert panel.width() == PANEL_WIDTH
+    assert panel.frameGeometry().right() == right
 
 
 def test_panel_height_is_limited_to_screen(make_controller):
@@ -359,8 +365,9 @@ def test_list_keeps_full_height_when_row_is_selected(controller):
 
     select(controller, 0)
 
-    # 작업 바가 생기므로 줄어들지 않고 늘어난다.
-    assert controller.shell.panel.height() > before
+    # 작업 바는 목록 아래 빈자리에 들어간다.
+    assert controller.shell.panel.height() == before
+    assert content(controller).delete_button.isVisible()
     assert content(controller).isVisible()
 
     select(controller, 0)
@@ -1077,3 +1084,35 @@ def test_panels_paint_without_errors(make_controller, tmp_path):
 
     controller.open_detail(item.id)
     assert not controller.shell.panel.grab().isNull()
+
+
+def test_calendar_selection_survives_rebuild_and_resets_when_closed(controller):
+    controller.shell.show_list(pinned=True)
+    later = now_local().date() + timedelta(days=40)
+    content(controller).overview.select(later)
+
+    select(controller, 0)
+    assert content(controller).overview.selected == later
+
+    controller.shell.collapse()
+    controller.shell.show_list(pinned=True)
+    assert content(controller).overview.selected == now_local().date()
+
+
+def test_calendar_entry_opens_detail(controller):
+    controller.shell.show_list(pinned=True)
+    target = controller._data.projects[1]
+
+    content(controller).overview.entry_clicked.emit(target.id)
+
+    assert controller.shell.mode is Mode.DETAIL
+    assert controller.shell.detail_id == target.id
+
+
+def test_list_height_does_not_change_with_few_projects(make_controller):
+    one = make_controller(project("가", 1))
+    one.shell.show_list(pinned=True)
+    four = make_controller(*[project(f"p{i}", i + 1) for i in range(4)])
+    four.shell.show_list(pinned=True)
+
+    assert one.shell.panel.height() == four.shell.panel.height() == MIN_HEIGHT

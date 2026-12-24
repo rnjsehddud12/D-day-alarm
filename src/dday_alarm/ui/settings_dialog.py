@@ -6,20 +6,23 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QRadioButton,
     QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from dday_alarm.models import DisplayMode, Settings
+from dday_alarm.logic import min_opacity
+from dday_alarm.models import DisplayMode, Settings, Theme
 from dday_alarm.storage import BACKUP_KEEP
 from dday_alarm.ui import theme
 from dday_alarm.ui.overlay import SCROLL_ROWS
+from dday_alarm.ui.style import dialog_stylesheet
+from dday_alarm.ui.widgets import CheckBox, RadioButton
 
 DIALOG_WIDTH = 440
 MAX_VISIBLE_RANGE = (1, 10)
@@ -42,6 +45,7 @@ def notify_label(hours: int) -> str:
 
 
 class SettingsDialog(QDialog):
+    theme_changed = Signal(Theme)
     edge_mode_changed = Signal(bool)
     max_visible_changed = Signal(int)
     show_all_changed = Signal(bool)
@@ -59,9 +63,12 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_SETTINGS)
         self.setMinimumWidth(DIALOG_WIDTH)
+        self.setStyleSheet(dialog_stylesheet())
+        self._opacity = settings.opacity  # 테마 때문에 제한하기 전의 값
+        theme_row = self._build_theme_row(settings.theme)
 
-        self.floating_radio = QRadioButton(theme.TEXT_MODE_FLOATING)
-        self.edge_radio = QRadioButton(theme.TEXT_EDGE_MODE)
+        self.floating_radio = RadioButton(theme.TEXT_MODE_FLOATING)
+        self.edge_radio = RadioButton(theme.TEXT_EDGE_MODE)
         mode_group = QButtonGroup(self)
         mode_group.addButton(self.floating_radio)
         mode_group.addButton(self.edge_radio)
@@ -79,8 +86,8 @@ class SettingsDialog(QDialog):
         )
         self.max_visible_spin.setSuffix(theme.TEXT_COUNT_SUFFIX)
         self.max_visible_spin.valueChanged.connect(self.max_visible_changed)
-        self.limited_radio = QRadioButton(theme.TEXT_SHOW_LIMITED)
-        self.show_all_radio = QRadioButton(theme.TEXT_SHOW_ALL.format(rows=SCROLL_ROWS))
+        self.limited_radio = RadioButton(theme.TEXT_SHOW_LIMITED)
+        self.show_all_radio = RadioButton(theme.TEXT_SHOW_ALL.format(rows=SCROLL_ROWS))
         count_group = QButtonGroup(self)
         count_group.addButton(self.limited_radio)
         count_group.addButton(self.show_all_radio)
@@ -98,13 +105,11 @@ class SettingsDialog(QDialog):
         count_rows.addWidget(self.show_all_radio)
 
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
-        self.opacity_slider.setRange(*OPACITY_RANGE)
         self.opacity_slider.setSingleStep(OPACITY_STEP)
         self.opacity_slider.setPageStep(OPACITY_STEP * 2)
-        self.opacity_slider.setValue(round(settings.opacity * 100))
         self.opacity_label = QLabel()
         self.opacity_label.setMinimumWidth(40)
-        self._show_opacity(self.opacity_slider.value())
+        self._sync_opacity_range(settings.theme)
         self.opacity_slider.valueChanged.connect(self._on_opacity_moved)
         self.opacity_slider.sliderReleased.connect(self._on_opacity_released)
         opacity_row = QHBoxLayout()
@@ -131,7 +136,7 @@ class SettingsDialog(QDialog):
         self.notify_checks: dict[int, QCheckBox] = {}
         notify_row = QHBoxLayout()
         for value in hours:
-            check = QCheckBox(notify_label(value))
+            check = CheckBox(notify_label(value))
             check.setChecked(value in settings.default_notify_offsets_hours)
             check.toggled.connect(self._on_notify_toggled)
             self.notify_checks[value] = check
@@ -155,9 +160,12 @@ class SettingsDialog(QDialog):
         data_buttons.addStretch(1)
         data_rows = QVBoxLayout()
         data_rows.addLayout(data_buttons)
-        data_rows.addWidget(QLabel(theme.TEXT_BACKUP_HINT.format(count=BACKUP_KEEP)))
+        backup_hint = QLabel(theme.TEXT_BACKUP_HINT.format(count=BACKUP_KEEP))
+        backup_hint.setProperty("tone", "hint")
+        data_rows.addWidget(backup_hint)
 
         form = QFormLayout()
+        form.addRow(theme.TEXT_THEME, theme_row)
         form.addRow(theme.TEXT_DISPLAY_MODE, mode_row)
         form.addRow(theme.TEXT_MAX_VISIBLE, count_rows)
         form.addRow(theme.TEXT_OPACITY, opacity_row)
@@ -172,7 +180,9 @@ class SettingsDialog(QDialog):
         self.close_button = QPushButton(theme.TEXT_CLOSE_WINDOW, default=True)
         self.close_button.clicked.connect(self.accept)
         buttons = QHBoxLayout()
-        buttons.addWidget(QLabel(theme.TEXT_SETTINGS_SAVED_HINT))
+        saved_hint = QLabel(theme.TEXT_SETTINGS_SAVED_HINT)
+        saved_hint.setProperty("tone", "hint")
+        buttons.addWidget(saved_hint)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
 
@@ -180,9 +190,45 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
         layout.addLayout(buttons)
 
+    def _build_theme_row(self, selected: Theme) -> QHBoxLayout:
+        segments = QFrame()
+        segments.setObjectName("segments")
+        inside = QHBoxLayout(segments)
+        inside.setContentsMargins(2, 2, 2, 2)
+        inside.setSpacing(2)
+        group = QButtonGroup(self)
+        self.theme_buttons: dict[Theme, QPushButton] = {}
+        for choice, name in theme.THEME_NAMES.items():
+            button = QPushButton(name, checkable=True, autoDefault=False)
+            button.setChecked(choice is selected)
+            button.setAccessibleName(f"{theme.TEXT_THEME}: {name}")
+            button.toggled.connect(
+                lambda checked, chosen=choice: self._on_theme_chosen(chosen) if checked else None
+            )
+            group.addButton(button)
+            inside.addWidget(button)
+            self.theme_buttons[choice] = button
+        row = QHBoxLayout()
+        row.addWidget(segments)
+        row.addStretch(1)
+        return row
+
+    def _on_theme_chosen(self, chosen: Theme) -> None:
+        self._sync_opacity_range(chosen)
+        self.theme_changed.emit(chosen)
+
+    def _sync_opacity_range(self, chosen: Theme) -> None:
+        """테마마다 고를 수 있는 불투명도가 다르다. 범위 때문에 바뀐 값은 저장하지 않는다."""
+        low, high = OPACITY_RANGE
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setRange(max(low, round(min_opacity(chosen) * 100)), high)
+        self.opacity_slider.setValue(round(self._opacity * 100))
+        self.opacity_slider.blockSignals(False)
+        self._show_opacity(self.opacity_slider.value())
+
     @staticmethod
     def _check(text: str, checked: bool, signal) -> QCheckBox:
-        check = QCheckBox(text)
+        check = CheckBox(text)
         check.setChecked(checked)
         check.toggled.connect(signal)
         return check
@@ -196,6 +242,7 @@ class SettingsDialog(QDialog):
 
     def _on_opacity_moved(self, percent: int) -> None:
         self._show_opacity(percent)
+        self._opacity = percent / 100
         # 끄는 동안에는 미리보기만 하고, 놓았을 때 한 번 저장한다. 키보드로 바꾸면 바로 저장한다.
         self.opacity_changed.emit(percent / 100, not self.opacity_slider.isSliderDown())
 

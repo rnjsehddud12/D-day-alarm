@@ -132,10 +132,10 @@ def test_zone_keeps_nonzero_alpha_so_it_receives_mouse(widget):
 @pytest.mark.parametrize(
     ("urgency", "expected"),
     [
-        (Urgency.TODAY, theme.URGENCY_BIG_COLORS[Urgency.TODAY]),
-        (Urgency.URGENT, theme.URGENCY_BIG_COLORS[Urgency.URGENT]),
-        (Urgency.CALM, theme.URGENCY_BIG_COLORS[Urgency.CALM]),
-        (Urgency.NONE, theme.OVERLAY_MUTED_COLOR),
+        (Urgency.TODAY, "u_red"),
+        (Urgency.URGENT, "u_near"),
+        (Urgency.CALM, "u_relaxed"),
+        (Urgency.NONE, "u_none"),
     ],
 )
 def test_sliver_color_follows_most_urgent_project(widget, urgency, expected):
@@ -144,7 +144,7 @@ def test_sliver_color_follows_most_urgent_project(widget, urgency, expected):
     image = widget.grab().toImage()
     pixel = image.pixelColor(widget.width() - 2, widget.height() // 2)
 
-    assert pixel.name().upper() == expected.upper()
+    assert pixel.name().upper() == theme.color(expected).upper()
 
 
 def test_empty_sliver_uses_calm_color(qtbot):
@@ -154,7 +154,7 @@ def test_empty_sliver_uses_calm_color(qtbot):
     image = edge.grab().toImage()
 
     pixel = image.pixelColor(edge.width() - 2, edge.height() // 2)
-    assert pixel.name().upper() == theme.OVERLAY_EMPTY_COLOR.upper()
+    assert pixel.name().upper() == theme.color("u_relaxed").upper()
 
 
 @pytest.mark.parametrize(

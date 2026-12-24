@@ -6,7 +6,6 @@ from datetime import date, time
 from PySide6.QtCore import QDate, QDir, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
@@ -38,6 +37,8 @@ from dday_alarm.logic import (
 from dday_alarm.models import Category, Milestone, MilestoneKind, Project, Resource, ResourceType
 from dday_alarm.templates import Template, template_milestones
 from dday_alarm.ui import theme
+from dday_alarm.ui.style import dialog_stylesheet
+from dday_alarm.ui.widgets import CheckBox
 
 DIALOG_WIDTH = 640
 ROW_HEIGHT = 34
@@ -69,7 +70,7 @@ class MilestoneRow(QWidget):
         self.title_edit = QLineEdit(milestone.title if milestone else DEFAULT_MILESTONE_TITLE)
         self.title_edit.setAccessibleName(theme.TEXT_FIELD_MILESTONE)
         self.date_edit = QDateEdit(calendarPopup=True, displayFormat=DATE_FORMAT)
-        self.time_check = QCheckBox(theme.TEXT_MILESTONE_HAS_TIME)
+        self.time_check = CheckBox(theme.TEXT_MILESTONE_HAS_TIME)
         self.time_check.setToolTip(theme.TEXT_MILESTONE_HAS_TIME_HINT)
         self.time_edit = QTimeEdit(displayFormat=TIME_FORMAT)
         # 59분에서 올리면 00분, 23시에서 올리면 00시로 돈다.
@@ -155,6 +156,7 @@ class ProjectDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_EDIT_PROJECT if project else theme.TEXT_NEW_PROJECT)
         self.setMinimumWidth(DIALOG_WIDTH)
+        self.setStyleSheet(dialog_stylesheet())
         self._templates = templates or []
         self.category_combo = QComboBox()
         for category, name in theme.CATEGORY_NAMES.items():
@@ -166,7 +168,7 @@ class ProjectDialog(QDialog):
         self.name_edit.setPlaceholderText(theme.TEXT_FIELD_NAME_PLACEHOLDER)
         self.name_edit.textEdited.connect(self._clear_error)
         self.error_label = QLabel()
-        self.error_label.setStyleSheet(f"color: {theme.DIALOG_ERROR_COLOR}")
+        self.error_label.setProperty("tone", "danger")
         self.error_label.hide()
 
         self.color_group = QButtonGroup(self)
@@ -217,7 +219,7 @@ class ProjectDialog(QDialog):
             shape = f"border-radius: {SWATCH_SIZE // 2}px"
             button.setStyleSheet(
                 f"QPushButton {{ background: {hex_color}; border: none; {shape} }}"
-                f"QPushButton:checked {{ border: 2px solid {theme.SWATCH_RING_COLOR} }}"
+                "QPushButton:checked { border: 2px solid palette(window-text) }"
             )
             self.color_group.addButton(button)
             row.addWidget(button)
@@ -302,7 +304,7 @@ class ProjectDialog(QDialog):
         self.add_link_button = QPushButton(theme.TEXT_ADD_LINK, autoDefault=False)
         self.add_link_button.clicked.connect(self._add_link_from_field)
         self.link_error_label = QLabel()
-        self.link_error_label.setStyleSheet(f"color: {theme.DIALOG_ERROR_COLOR}")
+        self.link_error_label.setProperty("tone", "danger")
         self.link_error_label.hide()
 
         add_row = QHBoxLayout()

@@ -5,7 +5,7 @@
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from dday_alarm.board import JobResult, JobStage, board_groups, job_result
 from dday_alarm.logic import (
@@ -18,6 +18,7 @@ from dday_alarm.logic import (
     dday_info,
     dday_label,
     format_due,
+    has_due_time,
     project_progress,
     resources_by_type,
     sorted_active_projects,
@@ -51,6 +52,8 @@ class ProjectRowView:
     label: str
     urgency: Urgency
     line: str
+    step: str  # 현재 단계 이름과 마감. 단계가 없으면 둘 다 비고 line만 보인다.
+    due: str
     progress: Progress | None
     groups: tuple[ResourceGroupView, ...]
     has_current_step: bool
@@ -166,12 +169,129 @@ def list_rows(data: AppData, now: datetime) -> tuple[ProjectRowView, ...]:
                 label=dday_text(info),
                 urgency=info.urgency,
                 line=_project_line(project, info, now),
+                step=info.milestone.title if info.milestone else "",
+                due=format_due(info.milestone.due, now) if info.milestone else "",
                 progress=project_progress(project, now),
                 groups=_resource_groups(project),
                 has_current_step=info.milestone is not None,
             )
         )
     return tuple(rows)
+
+
+WEEKDAYS = "일월화수목금토"  # 달력은 일요일부터 시작한다.
+UPCOMING_LIMIT = 4
+CALENDAR_DAYS = 42  # 6주. 달마다 줄 수가 달라지면 아래 내용이 움직인다.
+
+
+@dataclass(frozen=True, slots=True)
+class DayEntryView:
+    """달력에 올릴 단계 하나."""
+
+    day: date
+    project_id: str
+    name: str
+    color: str
+    title: str
+    facts: tuple[str, ...]  # 종류, 몇 번째 단계인지, 시각
+    label: str
+    urgency: Urgency
+    done: bool
+
+
+@dataclass(frozen=True, slots=True)
+class OverviewView:
+    today: date
+    overdue_count: int
+    today_count: int
+    week_count: int
+    entries: tuple[DayEntryView, ...]  # 마감이 이른 순
+
+
+@dataclass(frozen=True, slots=True)
+class ListView:
+    """펼친 목록 화면 전체."""
+
+    rows: tuple[ProjectRowView, ...]
+    overview: OverviewView
+
+
+def list_view(data: AppData, now: datetime) -> ListView:
+    return ListView(list_rows(data, now), overview_view(data, now))
+
+
+def overview_view(data: AppData, now: datetime) -> OverviewView:
+    """진행 중인 프로젝트의 모든 단계. 개수는 끝내지 않은 단계만 센다."""
+    dated = []
+    pending_days = []
+    for project in sorted_active_projects(data.projects):
+        milestones = sorted_milestones(project)
+        for index, milestone in enumerate(milestones, start=1):
+            days = days_until(milestone.due, now)
+            if not milestone.done:
+                pending_days.append(days)
+            facts = [theme.MILESTONE_KIND_NAMES[milestone.kind]]
+            if len(milestones) > 1:
+                facts.append(theme.TEXT_STEP_POSITION.format(index=index, total=len(milestones)))
+            if has_due_time(milestone.due, now):
+                facts.append(f"{milestone.due.astimezone(now.tzinfo):%H:%M}")
+            entry = DayEntryView(
+                day=milestone.due.astimezone(now.tzinfo).date(),
+                project_id=project.id,
+                name=project.name,
+                color=project.color,
+                title=milestone.title,
+                facts=tuple(facts),
+                # 시각은 facts에 있으므로 D-DAY 뒤에는 붙이지 않는다.
+                label=theme.TEXT_STEP_DONE
+                if milestone.done
+                else dday_label(milestone.due, now).split(" ")[0],
+                urgency=Urgency.NONE if milestone.done else urgency_for_days(days),
+                done=milestone.done,
+            )
+            dated.append((milestone.due, entry))
+    dated.sort(key=lambda item: item[0])
+    return OverviewView(
+        today=now.date(),
+        overdue_count=sum(days < 0 for days in pending_days),
+        today_count=sum(days == 0 for days in pending_days),
+        week_count=sum(1 <= days <= 7 for days in pending_days),
+        entries=tuple(entry for _, entry in dated),
+    )
+
+
+def entries_on(view: OverviewView, day: date) -> list[DayEntryView]:
+    return [entry for entry in view.entries if entry.day == day]
+
+
+def upcoming_after(
+    view: OverviewView, day: date, limit: int = UPCOMING_LIMIT
+) -> list[DayEntryView]:
+    """day 다음 날부터의 끝내지 않은 단계."""
+    return [entry for entry in view.entries if entry.day > day and not entry.done][:limit]
+
+
+def month_grid(year: int, month: int) -> list[date]:
+    """그 달 1일이 있는 주의 일요일부터 6주."""
+    first = date(year, month, 1)
+    start = first - timedelta(days=(first.weekday() + 1) % 7)
+    return [start + timedelta(days=offset) for offset in range(CALENDAR_DAYS)]
+
+
+def shift_month(year: int, month: int, step: int) -> tuple[int, int]:
+    index = year * 12 + month - 1 + step
+    return index // 12, index % 12 + 1
+
+
+def weekday_name(day: date) -> str:
+    return WEEKDAYS[(day.weekday() + 1) % 7]
+
+
+def relative_day(day: date, today: date) -> str:
+    days = (day - today).days
+    if days == 0:
+        return theme.TEXT_SUMMARY_TODAY
+    return f"{days}일 후" if days > 0 else f"{-days}일 전"
 
 
 def detail_view(

@@ -11,8 +11,8 @@ from PySide6.QtGui import (
     QPaintEvent,
 )
 
-from dday_alarm.logic import Urgency
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import dday_width, paint_dday
 from dday_alarm.ui.overlay import (
     CORNER_RADIUS,
     DOT_SIZE,
@@ -25,6 +25,7 @@ from dday_alarm.ui.overlay import (
     OverlayRow,
     OverlayWidget,
 )
+from dday_alarm.ui.style import qcolor
 
 ZONE_WIDTH = 14
 SLIVER_WIDTH = 4
@@ -141,11 +142,8 @@ class EdgeWidget(OverlayWidget):
 
     def _sliver_color(self) -> QColor:
         if not self._rows:
-            return QColor(theme.OVERLAY_EMPTY_COLOR)
-        urgency = self._rows[0].urgency
-        if urgency is Urgency.NONE:
-            return QColor(theme.OVERLAY_MUTED_COLOR)
-        return QColor(theme.URGENCY_BIG_COLORS[urgency])
+            return qcolor("u_relaxed")
+        return qcolor(theme.URGENCY_TOKENS[self._rows[0].urgency])
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
@@ -164,14 +162,14 @@ class EdgeWidget(OverlayWidget):
         painter.drawRoundedRect(strip, SLIVER_WIDTH, SLIVER_WIDTH)
 
     def _paint_tab(self, painter: QPainter) -> None:
-        painter.setPen(self._border)
+        painter.setPen(qcolor("frame_border"))
         painter.setBrush(self._background)
         # 오른쪽은 화면 가장자리에 붙으므로 둥글게 하지 않는다.
         card = QRectF(self.rect()).adjusted(0.5, 0.5, CORNER_RADIUS, -0.5)
         painter.drawRoundedRect(card, CORNER_RADIUS, CORNER_RADIUS)
         if not self._rows:
             painter.setFont(self._title_font)
-            painter.setPen(QColor(theme.OVERLAY_EMPTY_COLOR))
+            painter.setPen(qcolor("u_relaxed"))
             painter.drawText(
                 QRectF(0, PADDING, self.width(), ROW_HEIGHT),
                 Qt.AlignmentFlag.AlignCenter,
@@ -187,7 +185,7 @@ class EdgeWidget(OverlayWidget):
         self._paint_scrollbar(painter)
         if self._more_count:
             painter.setFont(self._more_font)
-            painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+            painter.setPen(qcolor("faint"))
             painter.drawText(
                 QRectF(PADDING + 4 + DOT_SIZE + GAP, y, self.width(), MORE_HEIGHT),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -200,13 +198,6 @@ class EdgeWidget(OverlayWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(row.color))
         painter.drawEllipse(QRectF(left, center_y - DOT_SIZE / 2, DOT_SIZE, DOT_SIZE))
-        tab_row = OverlayRow(row.name, row.color, row.title, short_label(row.label), row.urgency)
-        badge = self._dday_rect(tab_row, y)
-        badge.moveLeft(left + DOT_SIZE + GAP)
-        text_color, badge_color = theme.URGENCY_COLORS[row.urgency]
-        if badge_color is not None:
-            painter.setBrush(QColor(badge_color))
-            painter.drawRoundedRect(badge, 5, 5)
-        painter.setFont(self._dday_font_for(tab_row.label))
-        painter.setPen(QColor(text_color))
-        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, tab_row.label)
+        label = short_label(row.label)
+        right = left + DOT_SIZE + GAP + dday_width(label)
+        paint_dday(painter, right, center_y, label, row.urgency)

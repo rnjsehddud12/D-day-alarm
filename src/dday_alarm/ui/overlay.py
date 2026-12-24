@@ -15,7 +15,6 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
-    QFont,
     QFontMetrics,
     QGuiApplication,
     QMouseEvent,
@@ -29,7 +28,9 @@ from PySide6.QtWidgets import QWidget
 from dday_alarm.logic import DEFAULT_MILESTONE_TITLE, Urgency, dday_info, sorted_active_projects
 from dday_alarm.models import AppData
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import BADGE_PADDING, make_font, paint_dday
 from dday_alarm.ui.drop import dropped_items
+from dday_alarm.ui.style import qcolor
 from dday_alarm.ui.views import dday_text
 
 SCREEN_MARGIN = 16
@@ -39,12 +40,9 @@ PADDING = 6
 ROW_HEIGHT = 30
 ROW_PADDING = 8
 MORE_HEIGHT = 20
-CORNER_RADIUS = 14
+CORNER_RADIUS = 8
 DOT_SIZE = 8
 GAP = 8
-BADGE_PADDING = 6
-BADGE_HEIGHT = 20
-BADGE_RADIUS = 5
 MIN_TITLE_WIDTH = 24
 SCROLL_ROWS = 7  # 행이 이보다 많으면 이만큼만 보이고 나머지는 휠로 스크롤한다.
 WHEEL_STEP = 120  # 마우스 휠 한 칸
@@ -120,31 +118,26 @@ class OverlayWidget(QWidget):
         self._dragging = False
         self._drag_start_global: QPoint | None = None
         self._drag_start_position = QPoint()
-        # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
-        self._background = QColor(*theme.OVERLAY_BACKGROUND_RGB, max(1, round(opacity * 255)))
-        self._border = QColor(*theme.OVERLAY_BORDER_RGBA)
+        self._opacity = opacity
 
-        self._name_font = self._make_font(theme.FONT_FAMILY, 13, bold=True)
-        self._title_font = self._make_font(theme.FONT_FAMILY, 12)
-        self._dday_font = self._make_font(theme.FONT_FAMILY_DDAY, 12, bold=True)
-        self._dday_hangul_font = self._make_font(theme.FONT_FAMILY, 12, bold=True)
-        self._more_font = self._make_font(theme.FONT_FAMILY, 11)
+        self._name_font = make_font(13, bold=True)
+        self._title_font = make_font(12)
+        self._more_font = make_font(11)
 
         self._pressed_empty = False
         self._sync_empty_cursor()
         self._apply_size()
         self._watch_screens()
 
-    @staticmethod
-    def _make_font(family: str, pixel_size: int, bold: bool = False) -> QFont:
-        font = QFont(family)
-        font.setPixelSize(pixel_size)
-        font.setBold(bold)
-        return font
+    @property
+    def _background(self) -> QColor:
+        color = qcolor("frame")
+        # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
+        color.setAlpha(max(1, round(self._opacity * 255)))
+        return color
 
     def set_opacity(self, opacity: float) -> None:
-        # alpha가 0이면 마우스 이벤트가 통과하므로 최소 1로 둔다.
-        self._background.setAlpha(max(1, round(opacity * 255)))
+        self._opacity = opacity
         self.update()
 
     def set_always_on_top(self, enabled: bool) -> None:
@@ -281,17 +274,6 @@ class OverlayWidget(QWidget):
         else:
             self.background_context_requested.emit(event.globalPos())
 
-    def _dday_font_for(self, label: str) -> QFont:
-        if theme.dday_font_family(label) == theme.FONT_FAMILY_DDAY:
-            return self._dday_font
-        return self._dday_hangul_font
-
-    def _dday_rect(self, row: OverlayRow, y: int) -> QRectF:
-        right = self.width() - PADDING - ROW_PADDING
-        metrics = QFontMetrics(self._dday_font_for(row.label))
-        width = metrics.horizontalAdvance(row.label) + 2 * BADGE_PADDING
-        return QRectF(right - width, y + (ROW_HEIGHT - BADGE_HEIGHT) / 2, width, BADGE_HEIGHT)
-
     def enterEvent(self, _event: QEvent) -> None:
         self.hover_entered.emit()
 
@@ -369,14 +351,14 @@ class OverlayWidget(QWidget):
 
     def _paint_drop_highlight(self, painter: QPainter, y: int) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(*theme.PANEL_ROW_SELECTED_RGBA))
+        painter.setBrush(qcolor("select"))
         area = QRectF(PADDING, y, self.width() - 2 * PADDING, ROW_HEIGHT)
-        painter.drawRoundedRect(area, 8, 8)
+        painter.drawRoundedRect(area, 4, 4)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(self._border)
+        painter.setPen(qcolor("frame_border"))
         painter.setBrush(self._background)
         card = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.drawRoundedRect(card, CORNER_RADIUS, CORNER_RADIUS)
@@ -403,14 +385,14 @@ class OverlayWidget(QWidget):
         top = PADDING + track * self._scroll / len(self._rows)
         left = self.width() - PADDING / 2 - SCROLLBAR_WIDTH / 2
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(*theme.OVERLAY_SCROLLBAR_RGBA))
+        painter.setBrush(qcolor("check"))
         bar = QRectF(left, top, SCROLLBAR_WIDTH, length)
         painter.drawRoundedRect(bar, SCROLLBAR_WIDTH / 2, SCROLLBAR_WIDTH / 2)
 
     def _paint_empty(self, painter: QPainter) -> None:
         left = PADDING + ROW_PADDING
         painter.setFont(self._name_font)
-        painter.setPen(QColor(theme.OVERLAY_EMPTY_COLOR))
+        painter.setPen(qcolor("u_relaxed"))
         area = QRectF(left, PADDING, self.width() - 2 * left, ROW_HEIGHT)
         painter.drawText(
             area,
@@ -418,7 +400,7 @@ class OverlayWidget(QWidget):
             theme.TEXT_NOTHING_TO_DO,
         )
         painter.setFont(self._title_font)
-        painter.setPen(QColor(theme.OVERLAY_ADD_COLOR))
+        painter.setPen(qcolor("accent_text"))
         painter.drawText(
             area,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
@@ -433,21 +415,11 @@ class OverlayWidget(QWidget):
         painter.setBrush(QColor(row.color))
         painter.drawEllipse(QRectF(left, center_y - DOT_SIZE / 2, DOT_SIZE, DOT_SIZE))
 
-        self._paint_dday(painter, row, y)
+        # 배지가 없는 글자가 안쪽으로 밀려 보이지 않게 여백만큼 오른쪽으로 붙인다.
+        right = self.width() - PADDING - ROW_PADDING + BADGE_PADDING
         text_left = left + DOT_SIZE + GAP
-        text_right = self._dday_rect(row, y).left()
+        text_right = right - paint_dday(painter, right, center_y, row.label, row.urgency)
         self._paint_texts(painter, row, text_left, y, text_right - GAP - text_left)
-
-    def _paint_dday(self, painter: QPainter, row: OverlayRow, y: int) -> None:
-        text_color, badge_color = theme.URGENCY_COLORS[row.urgency]
-        area = self._dday_rect(row, y)
-        if badge_color is not None:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(badge_color))
-            painter.drawRoundedRect(area, BADGE_RADIUS, BADGE_RADIUS)
-        painter.setFont(self._dday_font_for(row.label))
-        painter.setPen(QColor(text_color))
-        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, row.label)
 
     def _paint_texts(
         self, painter: QPainter, row: OverlayRow, left: float, y: int, available: float
@@ -458,7 +430,7 @@ class OverlayWidget(QWidget):
         name = metrics.elidedText(row.name, Qt.TextElideMode.ElideRight, int(available))
         name_width = metrics.horizontalAdvance(name)
         painter.setFont(self._name_font)
-        painter.setPen(QColor(theme.OVERLAY_TEXT_COLOR))
+        painter.setPen(qcolor("text"))
         painter.drawText(QRectF(left, y, available, ROW_HEIGHT), align, name)
 
         title_width = available - name_width - GAP
@@ -468,14 +440,14 @@ class OverlayWidget(QWidget):
                 row.title, Qt.TextElideMode.ElideRight, int(title_width)
             )
             painter.setFont(self._title_font)
-            painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+            painter.setPen(qcolor("faint"))
             title_left = left + name_width + GAP
             painter.drawText(QRectF(title_left, y, title_width, ROW_HEIGHT), align, title)
 
     def _paint_more(self, painter: QPainter, y: int) -> None:
         left = PADDING + ROW_PADDING + DOT_SIZE + GAP
         painter.setFont(self._more_font)
-        painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+        painter.setPen(qcolor("faint"))
         area = QRectF(left, y, self.width() - left - PADDING, MORE_HEIGHT)
         painter.drawText(
             area,

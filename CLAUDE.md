@@ -61,12 +61,16 @@ D-day-alarm/
 │  ├─ ipc.py             # MCP 서버 → 켜진 앱 통신 (이름 있는 파이프)           ← Qt 금지
 │  ├─ command_server.py  # 앱 쪽에서 명령을 받는 QLocalServer
 │  └─ ui/
-│     ├─ theme.py        # 색상, 폰트, 문구 상수
+│     ├─ theme.py        # 문구 상수, 지금 테마의 색 고르기                    ← Qt 금지
+│     ├─ tokens.py       # 두 테마의 색 값 (디자인에서 생성, 직접 고치지 않음)
+│     ├─ style.py        # 색을 QColor와 팔레트로 바꾸기, 테마 적용
+│     ├─ dday.py         # D-day 글자와 배지 그리기 (모든 화면 공용)
 │     ├─ views.py        # 화면에 그릴 값 계산                                 ← Qt 금지
 │     ├─ overlay.py      # 접힌 위젯 (떠 있는 위젯)
 │     ├─ edge_widget.py  # 접힌 위젯 (가장자리 숨김: 띠, 빼꼼 탭)
 │     ├─ shell.py        # 접힘 ↔ 목록 ↔ 상세 전환, 호버 타이머, 패널 창
-│     ├─ expanded_list.py
+│     ├─ expanded_list.py  # 펼친 목록 (왼쪽 개요 + 오른쪽 목록)
+│     ├─ overview_panel.py # 요약, 미니 달력, 다가오는 일정
 │     ├─ detail_panel.py
 │     ├─ widgets.py      # 패널 공용 부품 (아이콘 버튼, 진행도 막대 등)
 │     └─ project_dialog.py
@@ -112,7 +116,7 @@ D-day-alarm/
 
 - 식별자(변수/함수/클래스)는 영어, 주석/docstring은 한국어 가능, **UI 문구는 한국어**.
 - 타입 힌트를 쓴다. 데이터 클래스는 `@dataclass`(필요 시 `slots=True`).
-- UI 문자열과 색상 상수는 한 곳(`ui/theme.py` 등)에 모아 하드코딩을 줄인다.
+- UI 문자열은 `ui/theme.py`에 모은다. 색은 `ui/tokens.py`의 이름으로 쓰고(`theme.color`, `style.qcolor`), 테마가 바뀌므로 상수나 기본 인자로 저장하지 않는다.
 - 새 로직 함수에는 pytest 테스트를 같이 추가한다. 특히 D-day 계산과 정렬은 경계값(자정, D-0, 지남, 마일스톤 없음)을 테스트한다.
 - 외부 의존성 추가는 최소화하고, 추가하면 `pyproject.toml`에 반영하고 이유를 커밋 메시지에 적는다.
 

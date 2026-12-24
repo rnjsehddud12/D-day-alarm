@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (
 )
 
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import make_font
+from dday_alarm.ui.style import dialog_stylesheet
 from dday_alarm.ui.views import BoardColumnView
-from dday_alarm.ui.widgets import ClickableFrame, make_font
+from dday_alarm.ui.widgets import ClickableFrame
 
 COLUMN_WIDTH = 190
 DIALOG_HEIGHT = 460
@@ -41,7 +43,7 @@ class BoardCard(ClickableFrame):
         sub = QLabel(detail)
         sub.setFont(make_font(11))
         sub.setWordWrap(True)
-        sub.setStyleSheet(f"color: {theme.OVERLAY_MUTED_COLOR}")
+        sub.setProperty("tone", "hint")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(2)
@@ -56,6 +58,7 @@ class BoardDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_BOARD)
         self.resize(COLUMN_WIDTH * len(columns) + 40, DIALOG_HEIGHT)
+        self.setStyleSheet(dialog_stylesheet())
         self.cards: dict[str, BoardCard] = {}
         board = QHBoxLayout()
         for column in columns:

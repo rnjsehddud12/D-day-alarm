@@ -41,6 +41,11 @@ class DisplayMode(StrEnum):
     EDGE = "edge"
 
 
+class Theme(StrEnum):
+    DARK = "dark"
+    LIGHT = "light"
+
+
 def new_id() -> str:
     # 새 항목을 만들 때만 필요하므로 그때 불러온다 (SPEC §10).
     import uuid
@@ -128,6 +133,7 @@ class Settings:
     dday_show_minutes: bool = False
     default_notify_offsets_hours: list[int] = field(default_factory=lambda: [72, 24, 3])
     position: dict[str, Any] | None = None
+    theme: Theme = Theme.DARK
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -152,6 +158,7 @@ class Settings:
                 )
             ),
             position=_get(data, "position", (dict, _NoneType), None),
+            theme=_enum(data, "theme", Theme, defaults.theme),
             extra=_extra(cls, data),
         )
 

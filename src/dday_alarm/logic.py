@@ -21,12 +21,15 @@ from dday_alarm.models import (
     ProjectStatus,
     Resource,
     ResourceType,
+    Settings,
+    Theme,
 )
 
 NO_DUE_LABEL = "기한 없음"
 ALL_DONE_LABEL = "완료 처리?"
 DEFAULT_MILESTONE_TITLE = "마감"
 DEFAULT_DUE_TIME = time(23, 59)
+LIGHT_MIN_OPACITY = 0.85
 
 # 남은 일수가 이 값 이하이면 해당 단계다. 단계별 색상은 ui/theme.py가 정한다.
 URGENT_MAX_DAYS = 3
@@ -159,6 +162,16 @@ def sorted_active_projects(projects: Iterable[Project]) -> list[Project]:
 
 def update_settings(data: AppData, **changes: Any) -> None:
     data.settings = replace(data.settings, **changes)
+
+
+def min_opacity(theme: Theme) -> float:
+    """밝은 화면은 배경이 비치면 글자가 금방 묻히므로 덜 투명하게 제한한다."""
+    return LIGHT_MIN_OPACITY if theme is Theme.LIGHT else 0.0
+
+
+def effective_opacity(settings: Settings) -> float:
+    """실제로 그릴 불투명도. 저장된 값은 그대로 두어 어두운 테마로 돌아가면 되살아난다."""
+    return max(settings.opacity, min_opacity(settings.theme))
 
 
 def due_from_local(day: date, at: time = DEFAULT_DUE_TIME) -> datetime:

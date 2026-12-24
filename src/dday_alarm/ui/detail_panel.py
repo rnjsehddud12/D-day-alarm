@@ -14,8 +14,10 @@ from PySide6.QtWidgets import (
 from dday_alarm.board import JobResult
 from dday_alarm.models import ProgressMode, ResourceType
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import make_font
 from dday_alarm.ui.drop import dropped_items
 from dday_alarm.ui.expanded_list import make_dot
+from dday_alarm.ui.style import qcolor
 from dday_alarm.ui.views import DetailView, MilestoneView, ResourceView
 from dday_alarm.ui.widgets import (
     ICON_BACK,
@@ -28,7 +30,6 @@ from dday_alarm.ui.widgets import (
     IconButton,
     ProgressBar,
     TextLabel,
-    make_font,
     paint_icon,
 )
 
@@ -41,7 +42,7 @@ MEMO_HEIGHT = 84
 def _divider() -> QFrame:
     line = QFrame()
     line.setFixedHeight(1)
-    line.setStyleSheet("background: rgba(255, 255, 255, 26)")
+    line.setStyleSheet(f"background: {theme.color('line')}")
     return line
 
 
@@ -70,14 +71,14 @@ class MilestoneButton(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.underMouse():
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(*theme.PANEL_ROW_HOVER_RGBA))
+            painter.setBrush(qcolor("item_hover"))
             painter.drawRoundedRect(self.rect(), 8, 8)
         self._paint_timeline(painter)
         self._paint_texts(painter)
 
     def _paint_timeline(self, painter: QPainter) -> None:
         center_y = self.height() / 2
-        painter.setPen(QPen(QColor(*theme.PANEL_TRACK_RGBA), 2))
+        painter.setPen(QPen(qcolor("cal_today_ring"), 2))
         if not self._first:
             painter.drawLine(NODE_CENTER_X, 0, NODE_CENTER_X, int(center_y))
         if not self._last:
@@ -85,40 +86,34 @@ class MilestoneButton(QAbstractButton):
         radius = 7 if self.view.current else 5
         node = QRectF(NODE_CENTER_X - radius, center_y - radius, radius * 2, radius * 2)
         # 완료는 채우고, 현재 단계는 프로젝트 색 고리로 강조한다.
-        ring = (
-            self._color if self.view.current or self.view.done else QColor(theme.PANEL_NODE_COLOR)
-        )
+        ring = self._color if self.view.current or self.view.done else qcolor("check_hover")
         painter.setPen(QPen(ring, 2))
-        painter.setBrush(self._color if self.view.done else QColor(*theme.OVERLAY_BACKGROUND_RGB))
+        painter.setBrush(self._color if self.view.done else qcolor("frame"))
         painter.drawEllipse(node)
 
     def _paint_texts(self, painter: QPainter) -> None:
         left = NODE_CENTER_X + 14
-        right_color = theme.URGENCY_COLORS[self.view.urgency][0]
         painter.setFont(make_font(12, True, theme.dday_font_family(self.view.right)))
         right_width = painter.fontMetrics().horizontalAdvance(self.view.right)
         right_x = self.width() - right_width - 8
-        if self.view.urgency in theme.URGENCY_BIG_COLORS:
-            right_color = theme.URGENCY_BIG_COLORS[self.view.urgency]
-        painter.setPen(QColor(right_color))
+        painter.setPen(qcolor(theme.URGENCY_TOKENS[self.view.urgency]))
         painter.drawText(
             QRectF(right_x, 0, right_width, self.height()),
             Qt.AlignmentFlag.AlignVCenter,
             self.view.right,
         )
         available = right_x - left - 8
-        title_color = theme.OVERLAY_MUTED_COLOR if self.view.done else theme.OVERLAY_TEXT_COLOR
         painter.setFont(make_font(13, self.view.current))
         title = painter.fontMetrics().elidedText(
             self.view.title, Qt.TextElideMode.ElideRight, int(available)
         )
-        painter.setPen(QColor(title_color))
+        painter.setPen(qcolor("sub" if self.view.done else "text"))
         painter.drawText(QRectF(left, 5, available, 20), Qt.AlignmentFlag.AlignVCenter, title)
         painter.setFont(make_font(11))
         subtitle = painter.fontMetrics().elidedText(
             self.view.subtitle, Qt.TextElideMode.ElideRight, int(available)
         )
-        painter.setPen(QColor(theme.OVERLAY_MUTED_COLOR))
+        painter.setPen(qcolor("faint"))
         painter.drawText(QRectF(left, 24, available, 17), Qt.AlignmentFlag.AlignVCenter, subtitle)
 
 
@@ -130,13 +125,13 @@ class ResourceRow(ClickableFrame):
             f"{view.label}: {theme.TEXT_PATH_MISSING}" if view.missing else view.label
         )
         self.setToolTip(view.target)
-        label_color = theme.OVERLAY_MUTED_COLOR if view.missing else theme.OVERLAY_TEXT_COLOR
+        label_color = "sub" if view.missing else "text"
 
         icon = _ResourceIcon(view.resource_type, view.missing)
         text = QVBoxLayout()
         text.setSpacing(0)
         text.addWidget(TextLabel(view.label, 13, label_color, elide=True))
-        text.addWidget(TextLabel(view.target, 11, theme.OVERLAY_MUTED_COLOR, elide=True))
+        text.addWidget(TextLabel(view.target, 11, "faint", elide=True))
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(RESOURCE_ICON_LEFT, 4, 8, 4)
@@ -144,19 +139,19 @@ class ResourceRow(ClickableFrame):
         layout.addWidget(icon)
         layout.addLayout(text, 1)
         if view.missing:
-            tag = TextLabel(theme.TEXT_PATH_MISSING, 11, theme.OVERLAY_ICON_COLOR)
+            tag = TextLabel(theme.TEXT_PATH_MISSING, 11, "sub")
             tag.setStyleSheet(
-                f"color: {theme.OVERLAY_ICON_COLOR}; background: rgba(255, 255, 255, 30);"
+                f"color: {theme.color('sub')}; background: {theme.color('hover')};"
                 " border-radius: 5px; padding: 1px 6px"
             )
-            layout.addWidget(tag)
+            layout.addWidget(tag, 0, Qt.AlignmentFlag.AlignVCenter)
 
 
 class _ResourceIcon(QWidget):
     def __init__(self, resource_type: ResourceType, missing: bool) -> None:
         super().__init__()
         self._path = RESOURCE_ICONS[resource_type]
-        self._color = QColor(theme.OVERLAY_MUTED_COLOR if missing else theme.OVERLAY_ICON_COLOR)
+        self._color = qcolor("faint" if missing else "sub")
         self.setFixedSize(16, 16)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
@@ -229,7 +224,7 @@ class DetailPanel(QWidget):
     def _build_header(self) -> QHBoxLayout:
         self.back_button = IconButton(ICON_BACK, theme.TEXT_BACK_TO_LIST)
         self.back_button.clicked.connect(self.back_clicked)
-        pin_color = theme.OVERLAY_ADD_COLOR if self.view.pinned else theme.OVERLAY_MUTED_COLOR
+        pin_color = "accent_text" if self.view.pinned else "faint"
         self.pin_button = IconButton(ICON_PIN, theme.TEXT_PIN, color=pin_color)
         self.pin_button.clicked.connect(self.pin_clicked)
         self.close_button = IconButton(ICON_CLOSE, theme.TEXT_CLOSE)
@@ -245,7 +240,7 @@ class DetailPanel(QWidget):
         return header
 
     def _build_summary(self) -> QVBoxLayout:
-        color = theme.URGENCY_BIG_COLORS.get(self.view.urgency, theme.OVERLAY_MUTED_COLOR)
+        color = theme.URGENCY_TOKENS[self.view.urgency]
         big = TextLabel(
             self.view.label, 34, color, bold=True, family=theme.dday_font_family(self.view.label)
         )
@@ -253,20 +248,20 @@ class DetailPanel(QWidget):
         summary.setSpacing(2)
         summary.setContentsMargins(4, 0, 4, 0)
         summary.addWidget(big)
-        summary.addWidget(TextLabel(self.view.line, 13, theme.OVERLAY_ICON_COLOR, elide=True))
+        summary.addWidget(TextLabel(self.view.line, 13, "sub", elide=True))
         return summary
 
     def _build_job_result(self) -> QHBoxLayout:
         """최종 합격과 탈락만 직접 고른다. 나머지 전형 단계는 진행 단계로 정해진다."""
         row = QHBoxLayout()
         row.setContentsMargins(4, 0, 4, 0)
-        row.addWidget(TextLabel(theme.TEXT_RESULT, 12, theme.OVERLAY_MUTED_COLOR))
+        row.addWidget(TextLabel(theme.TEXT_RESULT, 12, "sub"))
         row.addStretch(1)
         self.result_buttons: dict[JobResult, FlatButton] = {}
         for result, text in theme.JOB_RESULT_NAMES.items():
             active = self.view.job_result is result
-            color = theme.OVERLAY_ADD_COLOR if active else theme.OVERLAY_MUTED_COLOR
-            button = FlatButton(text, color, theme.PANEL_BUTTON_BORDER if active else None, 11)
+            color = "accent_text" if active else "sub"
+            button = FlatButton(text, color, "field_border" if active else None, 11)
             button.clicked.connect(lambda _=False, r=result: self.job_result_clicked.emit(r))
             self.result_buttons[result] = button
             row.addWidget(button)
@@ -274,10 +269,12 @@ class DetailPanel(QWidget):
 
     def _build_all_done_banner(self) -> QFrame:
         banner = QFrame()
-        banner.setStyleSheet("QFrame { background: rgba(143, 208, 168, 36); border-radius: 9px }")
-        self.finish_button = FlatButton(
-            theme.TEXT_FINISH_PROJECT, theme.OVERLAY_EMPTY_COLOR, theme.OVERLAY_EMPTY_COLOR
+        banner.setObjectName("banner")
+        banner.setStyleSheet(
+            f"QFrame#banner {{ background: {theme.color('side')};"
+            f" border: 1px solid {theme.color('field_border')}; border-radius: 6px }}"
         )
+        self.finish_button = FlatButton(theme.TEXT_FINISH_PROJECT, "u_relaxed", "u_relaxed")
         self.finish_button.clicked.connect(self.complete_clicked)
         layout = QHBoxLayout(banner)
         layout.setContentsMargins(12, 8, 8, 8)
@@ -293,7 +290,7 @@ class DetailPanel(QWidget):
             TextLabel(
                 theme.TEXT_PROGRESS.format(text=self.view.progress.text),
                 12,
-                theme.OVERLAY_MUTED_COLOR,
+                "sub",
             )
         )
         top.addStretch(1)
@@ -303,13 +300,13 @@ class DetailPanel(QWidget):
         section.setContentsMargins(4, 0, 4, 0)
         section.setSpacing(4)
         section.addLayout(top)
-        section.addWidget(ProgressBar(self.view.progress.fraction, self.view.color, 6))
+        section.addWidget(ProgressBar(self.view.progress.fraction, self.view.color, 4))
         return section
 
     def _mode_button(self, text: str, mode: ProgressMode) -> FlatButton:
         active = self.view.progress_mode is mode
-        color = theme.OVERLAY_ADD_COLOR if active else theme.OVERLAY_MUTED_COLOR
-        button = FlatButton(text, color, theme.PANEL_BUTTON_BORDER if active else None, 11)
+        color = "accent_text" if active else "sub"
+        button = FlatButton(text, color, "field_border" if active else None, 11)
         button.clicked.connect(lambda: self.progress_mode_clicked.emit(mode))
         return button
 
@@ -329,18 +326,18 @@ class DetailPanel(QWidget):
     def _build_resources(self) -> QVBoxLayout:
         top = QHBoxLayout()
         top.setContentsMargins(4, 0, 0, 0)
-        top.addWidget(TextLabel(theme.TEXT_RESOURCE_SECTION, 12, theme.OVERLAY_MUTED_COLOR))
+        top.addWidget(TextLabel(theme.TEXT_RESOURCE_SECTION, 12, "sub"))
         top.addStretch(1)
         section = QVBoxLayout()
         section.setSpacing(2)
         section.addLayout(top)
         self.resource_rows: list[ResourceRow] = []
         if not self.view.resources:
-            empty = TextLabel(theme.TEXT_NO_RESOURCES, 12, theme.OVERLAY_MUTED_COLOR)
+            empty = TextLabel(theme.TEXT_NO_RESOURCES, 12, "sub")
             empty.setContentsMargins(4, 4, 4, 4)
             section.addWidget(empty)
             return section
-        self.open_all_button = FlatButton(theme.TEXT_OPEN_ALL, theme.OVERLAY_ADD_COLOR)
+        self.open_all_button = FlatButton(theme.TEXT_OPEN_ALL, "accent_text")
         self.open_all_button.clicked.connect(self.open_all_clicked)
         top.addWidget(self.open_all_button)
         for resource in self.view.resources:
@@ -361,9 +358,9 @@ class DetailPanel(QWidget):
         self.memo_edit.setAccessibleName(theme.TEXT_MEMO)
         self.memo_edit.setFixedHeight(MEMO_HEIGHT)
         self.memo_edit.setStyleSheet(
-            f"QPlainTextEdit {{ color: {theme.OVERLAY_TEXT_COLOR};"
-            " background: rgba(255, 255, 255, 13); border: 1px solid rgba(255, 255, 255, 31);"
-            " border-radius: 8px; padding: 4px }"
+            f"QPlainTextEdit {{ color: {theme.color('text')};"
+            f" background: {theme.color('field')}; border: 1px solid {theme.color('field_border')};"
+            " border-radius: 6px; padding: 4px }"
         )
         self.memo_edit.setFont(make_font(12))
         self.memo_edit.textChanged.connect(
@@ -371,7 +368,7 @@ class DetailPanel(QWidget):
         )
         section = QVBoxLayout()
         section.setSpacing(4)
-        label = TextLabel(theme.TEXT_MEMO, 12, theme.OVERLAY_MUTED_COLOR)
+        label = TextLabel(theme.TEXT_MEMO, 12, "sub")
         label.setContentsMargins(4, 0, 0, 0)
         section.addWidget(label)
         section.addWidget(self.memo_edit)
@@ -384,7 +381,7 @@ class DetailPanel(QWidget):
         self.complete_button.clicked.connect(self.complete_clicked)
         self.archive_button = FlatButton(theme.TEXT_ARCHIVE, font_size=13)
         self.archive_button.clicked.connect(self.archive_clicked)
-        self.delete_button = FlatButton(theme.TEXT_DELETE, theme.DIALOG_ERROR_COLOR, font_size=13)
+        self.delete_button = FlatButton(theme.TEXT_DELETE, "alert", font_size=13)
         self.delete_button.clicked.connect(self.delete_clicked)
         actions = QHBoxLayout()
         actions.setContentsMargins(8, 6, 8, 8)

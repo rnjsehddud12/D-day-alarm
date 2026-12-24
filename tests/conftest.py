@@ -5,6 +5,8 @@ import winreg
 import pytest
 
 from dday_alarm import winapi
+from dday_alarm.models import Theme
+from dday_alarm.ui import theme
 
 # 테스트 중에 창이나 트레이 아이콘이 실제 화면에 나타나지 않게 한다.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,6 +18,14 @@ TEST_REGISTRY_ROOT = r"Software\DdayAlarmTests"
 def not_fullscreen(monkeypatch):
     """테스트를 돌리는 동안 사용자가 영상을 전체화면으로 봐도 결과가 달라지지 않게 한다."""
     monkeypatch.setattr(winapi, "is_fullscreen_active", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def dark_theme():
+    """테마는 프로세스에 하나뿐이라 테스트가 바꾼 것이 다음 테스트에 남지 않게 한다."""
+    theme.set_theme(Theme.DARK)
+    yield
+    theme.set_theme(Theme.DARK)
 
 
 @pytest.fixture(autouse=True)

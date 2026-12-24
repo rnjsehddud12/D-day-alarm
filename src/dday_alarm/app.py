@@ -27,7 +27,6 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QPainter,
-    QPalette,
     QPixmap,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -54,6 +53,7 @@ from dday_alarm.logic import (
     complete_project,
     dday_info,
     delete_project,
+    effective_opacity,
     find_project,
     resources_by_type,
     restore_project,
@@ -73,6 +73,7 @@ from dday_alarm.models import (
     ProjectStatus,
     Resource,
     ResourceType,
+    Theme,
     now_local,
 )
 from dday_alarm.notifier import notification_body, take_due_notifications
@@ -84,21 +85,23 @@ from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
+from dday_alarm.ui.overview_panel import CalendarState
 from dday_alarm.ui.project_dialog import ProjectDialog
 from dday_alarm.ui.settings_dialog import SettingsDialog
 from dday_alarm.ui.shell import Mode, WidgetShell
+from dday_alarm.ui.style import apply_theme, dialog_stylesheet
 from dday_alarm.ui.views import (
     DetailView,
-    ProjectRowView,
+    ListView,
     board_columns,
     detail_view,
-    list_rows,
+    list_view,
     stored_rows,
 )
 
 logger = logging.getLogger("dday_alarm")
 
-ProjectRowsOrDetail = tuple[ProjectRowView, ...] | DetailView | None
+ShownView = ListView | DetailView | None
 
 REFRESH_INTERVAL_MS = 60_000
 FULLSCREEN_CHECK_MS = 2_000
@@ -213,7 +216,9 @@ class AppController(QObject):
         self._board_dialog: BoardDialog | None = None
         self._selected: set[str] = set()
         self._missing_resources: set[str] = set()
-        self._shown_view: ProjectRowsOrDetail = None
+        self._shown_view: ShownView = None
+        self._calendar = CalendarState()
+        apply_theme(QApplication.instance(), data.settings.theme)
         self._build_collapsed_view()
 
         self.new_project_action = QAction(theme.TEXT_NEW_PROJECT, self)
@@ -305,14 +310,13 @@ class AppController(QObject):
     def _build_collapsed_view(self) -> None:
         """표시 방식에 맞는 접힌 위젯과 셸을 만든다."""
         settings = self._data.settings
+        opacity = effective_opacity(settings)
         if settings.display_mode is DisplayMode.EDGE:
-            self.overlay = EdgeWidget(
-                settings.opacity, settings.always_on_top, settings.collapse_delay_ms
-            )
+            self.overlay = EdgeWidget(opacity, settings.always_on_top, settings.collapse_delay_ms)
             edge_y = edge_y_from_settings(settings.position)
             custom = None if edge_y is None else QPoint(0, edge_y)
         else:
-            self.overlay = OverlayWidget(settings.opacity, settings.always_on_top)
+            self.overlay = OverlayWidget(opacity, settings.always_on_top)
             custom = position_from_settings(settings.position)
         self.overlay.row_context_requested.connect(self._show_row_menu)
         self.overlay.row_clicked.connect(self.open_detail)
@@ -327,14 +331,18 @@ class AppController(QObject):
             self._build_detail,
             hover_expand_ms=settings.hover_expand_ms,
             collapse_delay_ms=settings.collapse_delay_ms,
-            opacity=settings.opacity,
+            opacity=opacity,
             always_on_top=settings.always_on_top,
             has_rows=lambda: bool(sorted_active_projects(self._data.projects)),
             has_selection=lambda: bool(self._selected),
             parent=self,
         )
-        self.shell.closed.connect(self._selected.clear)
+        self.shell.closed.connect(self._on_panel_closed)
         self.shell.escape_pressed.connect(self._on_escape)
+
+    def _on_panel_closed(self) -> None:
+        self._selected.clear()
+        self._calendar = CalendarState()  # 다시 열면 오늘부터 보인다.
 
     def set_edge_mode(self, enabled: bool) -> None:
         self.edge_mode_action.setChecked(enabled)
@@ -397,7 +405,7 @@ class AppController(QObject):
             if not sorted_active_projects(self._data.projects):
                 self.shell.collapse()
                 return
-            view = list_rows(self._data, now)
+            view = list_view(self._data, now)
         else:
             project = find_project(self._data, self.shell.detail_id)
             if project is None or project.status is not ProjectStatus.ACTIVE:
@@ -408,10 +416,10 @@ class AppController(QObject):
             self.shell.rebuild()
 
     def _build_list(self) -> ExpandedList:
-        rows = list_rows(self._data, now_local())
-        self._shown_view = rows
-        self._selected &= {row.project_id for row in rows}
-        content = ExpandedList(rows, self._selected)
+        view = list_view(self._data, now_local())
+        self._shown_view = view
+        self._selected &= {row.project_id for row in view.rows}
+        content = ExpandedList(view, self._selected, self._calendar)
         content.project_clicked.connect(self.open_detail)
         content.project_context_requested.connect(self._show_row_menu)
         content.resource_clicked.connect(self.open_resources)
@@ -740,6 +748,7 @@ class AppController(QObject):
             self._settings_dialog.activateWindow()
             return
         dialog = SettingsDialog(self._data.settings, winapi.is_autostart_enabled())
+        dialog.theme_changed.connect(self.set_theme)
         dialog.edge_mode_changed.connect(self.set_edge_mode)
         dialog.max_visible_changed.connect(self.set_max_visible)
         dialog.show_all_changed.connect(self.set_show_all_projects)
@@ -853,6 +862,7 @@ class AppController(QObject):
         self.dday_minutes_action.setChecked(settings.dday_show_minutes)
         self.edge_mode_action.setChecked(settings.display_mode is DisplayMode.EDGE)
         self._rebuild_collapsed_view()
+        self._apply_theme()
         self._apply_hide_on_fullscreen(settings.hide_on_fullscreen)
         if self._archive_dialog is not None:
             self._archive_dialog.set_rows(stored_rows(self._data, now_local()))
@@ -911,10 +921,33 @@ class AppController(QObject):
 
     def set_opacity(self, opacity: float, save: bool = True) -> None:
         update_settings(self._data, opacity=opacity)
-        self.overlay.set_opacity(opacity)
-        self.shell.set_opacity(opacity)
+        self._apply_opacity()
         if save:
             self._save()
+
+    def _apply_opacity(self) -> None:
+        opacity = effective_opacity(self._data.settings)
+        self.overlay.set_opacity(opacity)
+        self.shell.set_opacity(opacity)
+
+    def set_theme(self, selected: Theme) -> None:
+        update_settings(self._data, theme=selected)
+        self._apply_theme()
+        self._save()
+
+    def _apply_theme(self) -> None:
+        """다시 시작하지 않고 떠 있는 창까지 모두 새 테마로 그린다."""
+        apply_theme(QApplication.instance(), self._data.settings.theme)
+        self._apply_opacity()
+        self.shell.rebuild()
+        for dialog in (
+            self._settings_dialog,
+            self._project_dialog,
+            self._archive_dialog,
+            self._board_dialog,
+        ):
+            if dialog is not None:
+                dialog.setStyleSheet(dialog_stylesheet())
 
     def set_notify_offsets(self, hours: list[int]) -> None:
         update_settings(self._data, default_notify_offsets_hours=list(hours))
@@ -1183,16 +1216,6 @@ def log_uncaught_exception(
     logger.critical("처리되지 않은 예외", exc_info=(exc_type, exc, traceback))
 
 
-def apply_app_style(app: QApplication) -> None:
-    """창과 메뉴를 위젯의 어두운 디자인에 맞춘다. 강조색은 시스템 색 대신 앱의 색을 쓴다."""
-    app.setStyle("Fusion")
-    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
-    palette = app.palette()
-    palette.setColor(QPalette.ColorRole.Accent, QColor(theme.ACCENT_COLOR))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(theme.ACCENT_COLOR))
-    app.setPalette(palette)
-
-
 def run() -> int:
     configure_logging()
     # Qt 이벤트 루프 안에서는 파이썬 시그널 처리기가 돌지 않아 Ctrl+C가 먹지 않는다.
@@ -1202,7 +1225,9 @@ def run() -> int:
     app.setApplicationName(theme.APP_NAME)
     # 트레이 앱이므로 안내창을 닫아도 종료되면 안 된다.
     app.setQuitOnLastWindowClosed(False)
-    apply_app_style(app)
+    app.setStyle("Fusion")
+    # 데이터를 읽지 못했다는 안내창도 앱의 색으로 뜨게 한다.
+    apply_theme(app, Theme.DARK)
 
     instance = SingleInstance(instance_server_name(storage.data_dir()))
     if not instance.acquire():

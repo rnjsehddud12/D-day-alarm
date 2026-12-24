@@ -7,14 +7,17 @@ from collections.abc import Callable
 from enum import Enum, auto
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QKeyEvent, QPainter, QPaintEvent
+from PySide6.QtGui import QCursor, QGuiApplication, QKeyEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
 from dday_alarm.ui import theme
+from dday_alarm.ui.style import qcolor
 
-PANEL_WIDTH = 372
-CORNER_RADIUS = 14
+PANEL_WIDTH = 372  # 상세 패널
+LIST_PANEL_WIDTH = 638  # 개요(달력) 264 + 목록 372 + 테두리 2
+CORNER_RADIUS = 8
 BUSY_RETRY_MS = 200
+QWIDGETSIZE_MAX = 16_777_215  # Qt의 "제한 없음" 값. PySide6가 내보내지 않는다.
 HOVER_GUARD_MS = 800
 DEACTIVATION_CHECK_MS = 50
 
@@ -47,7 +50,8 @@ class PanelWindow(QWidget):
         self._content: QWidget | None = None
         self._anchor = QPoint(0, 0)
         self._was_active = False
-        self.setFixedWidth(PANEL_WIDTH)
+        self._width = PANEL_WIDTH
+        self.setFixedWidth(self._width)
 
     def content(self) -> QWidget | None:
         return self._content
@@ -56,8 +60,9 @@ class PanelWindow(QWidget):
         self._opacity = opacity
         self.update()
 
-    def set_content(self, content: QWidget) -> None:
-        """내용을 바꾸고 스크롤 위치는 유지한다."""
+    def set_content(self, content: QWidget, width: int = PANEL_WIDTH) -> None:
+        """내용과 폭을 바꾸고 스크롤 위치는 유지한다."""
+        self._width = width
         scroll_value = self._scroll_value()
         # 교체 중간 모습이 화면에 나가지 않도록 끝날 때까지 그리지 않는다.
         self.setUpdatesEnabled(False)
@@ -100,18 +105,24 @@ class PanelWindow(QWidget):
         top = min(max(self._anchor.y(), area.top()), area.bottom() - 100)
         max_height = area.bottom() + 1 - top
         hint = self._layout.sizeHint().height()
-        self.setFixedHeight(min(max(hint, 1), max_height))
-        left = self._anchor.x() - PANEL_WIDTH + 1
-        left = max(area.left(), min(left, area.right() + 1 - PANEL_WIDTH))
-        self.move(left, top)
+        height = min(max(hint, 1), max_height)
+        left = self._anchor.x() - self._width + 1
+        left = max(area.left(), min(left, area.right() + 1 - self._width))
+        # 크기와 위치를 따로 바꾸면 폭이 다른 화면으로 넘어갈 때 창이 옆으로 튀어 보인다.
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
+        self.setGeometry(left, top, self._width, height)
+        self.setFixedSize(self._width, height)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QColor(*theme.OVERLAY_BORDER_RGBA))
+        painter.setPen(qcolor("frame_border"))
         # 자식 위젯이 많은 창이라 글자 대비를 위해 접힌 위젯보다 불투명하게 그린다.
         alpha = max(round(self._opacity * 255), theme.PANEL_MIN_ALPHA)
-        painter.setBrush(QColor(*theme.OVERLAY_BACKGROUND_RGB, alpha))
+        background = qcolor("frame")
+        background.setAlpha(alpha)
+        painter.setBrush(background)
         rect = self.rect().toRectF().adjusted(0.5, 0.5, -0.5, -0.5)
         if self._flush_right:
             # 화면 가장자리에 붙으므로 오른쪽 모서리는 둥글게 하지 않는다.
@@ -293,7 +304,7 @@ class WidgetShell(QObject):
         self.mode = Mode.LIST
         self._pinned = pinned
         self._panel_entered = False
-        self._show_content(self._build_list(), activate=pinned)
+        self._show_content(self._build_list(), LIST_PANEL_WIDTH, activate=pinned)
         if not pinned:
             self.collapse_timer.start()
 
@@ -303,7 +314,7 @@ class WidgetShell(QObject):
         self.collapse_timer.stop()
         self._detail_id = project_id
         self.mode = Mode.DETAIL
-        self._show_content(self._build_detail(project_id), activate=True)
+        self._show_content(self._build_detail(project_id), PANEL_WIDTH, activate=True)
 
     def activate_panel(self) -> None:
         """선택을 시작하면 Esc와 바깥 클릭을 받아야 하므로 창을 활성화한다."""
@@ -314,7 +325,7 @@ class WidgetShell(QObject):
     def rebuild(self) -> None:
         """데이터가 바뀌었을 때 지금 화면을 다시 만든다."""
         if self.mode is Mode.LIST:
-            self._panel.set_content(self._build_list())
+            self._panel.set_content(self._build_list(), LIST_PANEL_WIDTH)
         elif self.mode is Mode.DETAIL:
             self._panel.set_content(self._build_detail(self._detail_id))
 
@@ -338,14 +349,14 @@ class WidgetShell(QObject):
         panel.deleteLater()
         self.closed.emit()
 
-    def _show_content(self, content: QWidget, activate: bool) -> None:
+    def _show_content(self, content: QWidget, width: int, activate: bool) -> None:
         if self._panel is None:
             self._panel = PanelWindow(self._opacity, self._always_on_top, self._overlay.flush_right)
             self._panel.hover_entered.connect(self._on_panel_entered)
             self._panel.hover_left.connect(self._on_panel_left)
             self._panel.deactivated.connect(self._on_panel_deactivated)
             self._panel.escape_pressed.connect(self.escape_pressed)
-        self._panel.set_content(content)
+        self._panel.set_content(content, width)
         self._panel.set_anchor(self._overlay.frameGeometry().topRight())
         if self._visible:
             # 패널을 다 그린 뒤에 접힌 위젯을 숨겨서 아무 창도 없는 순간을 만들지 않는다.

@@ -14,7 +14,7 @@ from dday_alarm.models import AppData
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DATA_DIR_ENV = "DDAY_ALARM_DATA_DIR"
 BACKUP_DIR_NAME = "backups"
 BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전, Claude 변경 전)마다 남기는 개수
@@ -51,11 +51,20 @@ def _migrate_v3_to_v4(raw: dict[str, Any]) -> dict[str, Any]:
     return {**raw, "settings": {"show_all_projects": False, **settings}}
 
 
+def _migrate_v4_to_v5(raw: dict[str, Any]) -> dict[str, Any]:
+    """표시 설정 추가: theme. 지금처럼 어두운 화면으로 시작한다."""
+    settings = raw.get("settings", {})
+    if not isinstance(settings, dict):
+        return raw  # 형식 오류는 로드 단계에서 손상으로 처리한다.
+    return {**raw, "settings": {"theme": "dark", **settings}}
+
+
 # {이전 버전: 다음 버전으로 올리는 함수}. 스키마를 바꿀 때 여기에 추가한다.
 MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_v1_to_v2,
     2: _migrate_v2_to_v3,
     3: _migrate_v3_to_v4,
+    4: _migrate_v4_to_v5,
 }
 
 # 파일 내용이 잘못되었을 때 나는 예외. OSError는 내용 문제가 아니므로 포함하지 않는다.

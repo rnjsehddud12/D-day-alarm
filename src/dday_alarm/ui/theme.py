@@ -1,23 +1,15 @@
-"""UI 문구와 색상 상수."""
+"""UI 문구와 지금 테마의 색. Qt를 import하지 않는다."""
 
 from dday_alarm.board import JobResult, JobStage
 from dday_alarm.logic import Urgency
-from dday_alarm.models import Category, MilestoneKind, ResourceType
+from dday_alarm.models import Category, MilestoneKind, ResourceType, Theme
+from dday_alarm.ui.tokens import THEMES
 
 APP_NAME = "D-day Alarm"
 
 TRAY_ICON_COLOR = "#4F7CFF"
 TRAY_ICON_TEXT_COLOR = "#FFFFFF"
 
-OVERLAY_BACKGROUND_RGB = (21, 24, 29)
-OVERLAY_BORDER_RGBA = (255, 255, 255, 31)
-OVERLAY_SCROLLBAR_RGBA = (255, 255, 255, 70)
-OVERLAY_TEXT_COLOR = "#F1F3F5"
-OVERLAY_MUTED_COLOR = "#AAB3BE"
-OVERLAY_EMPTY_COLOR = "#8FD0A8"
-OVERLAY_ADD_COLOR = "#A9C2FF"
-OVERLAY_ICON_COLOR = "#D7DCE2"
-OVERLAY_ICON_HOVER_RGBA = (255, 255, 255, 36)
 FONT_FAMILY = "Malgun Gothic"
 FONT_FAMILY_DDAY = "Consolas"
 # 한글 자모, 호환 자모, 완성형 음절
@@ -36,36 +28,40 @@ def dday_font_family(text: str) -> str:
     return FONT_FAMILY_DDAY
 
 
-# 임박도별 D-day (글자색, 배경색). 배경이 None이면 배지 없이 글자만 그린다.
-URGENCY_COLORS: dict[Urgency, tuple[str, str | None]] = {
-    Urgency.NONE: (OVERLAY_MUTED_COLOR, None),
-    Urgency.CALM: ("#8FD0A8", None),
-    Urgency.SOON: ("#FFC46B", None),
-    Urgency.URGENT: ("#FF8F4D", None),
-    Urgency.TODAY: ("#FFFFFF", "#D92D30"),
-    Urgency.OVERDUE: ("#FFFFFF", "#D92D30"),
-}
+_active = Theme.DARK
 
-URGENCY_BIG_COLORS: dict[Urgency, str] = {
-    Urgency.CALM: "#8FD0A8",
-    Urgency.SOON: "#FFC46B",
-    Urgency.URGENT: "#FF8F4D",
-    Urgency.TODAY: "#FF6B63",
-    Urgency.OVERDUE: "#FF6B63",
+
+def set_theme(selected: Theme) -> None:
+    """앞으로 color()가 돌려줄 테마를 바꾼다. 화면은 style.apply_theme으로 바꾼다."""
+    global _active
+    _active = selected
+
+
+def active_theme() -> Theme:
+    return _active
+
+
+def color(token: str) -> str:
+    """지금 테마의 색. 이름과 쓰임은 tokens.py에 있다. 바뀔 수 있으므로 그릴 때마다 부른다."""
+    return THEMES[_active][token]
+
+
+# 임박도별 D-day 글자색 토큰
+URGENCY_TOKENS: dict[Urgency, str] = {
+    Urgency.NONE: "u_none",
+    Urgency.CALM: "u_relaxed",
+    Urgency.SOON: "u_coming",
+    Urgency.URGENT: "u_near",
+    Urgency.TODAY: "u_red",
+    Urgency.OVERDUE: "u_red",
+}
+# 배지로 강조하는 임박도 (배경 토큰, 테두리 토큰). 나머지는 글자만 그린다.
+URGENCY_BADGES: dict[Urgency, tuple[str, str]] = {
+    Urgency.TODAY: ("b_today_bg", "b_today_rule"),
+    Urgency.OVERDUE: ("b_over_bg", "b_over_rule"),
 }
 PANEL_MIN_ALPHA = 240
-PANEL_BAR_COLOR = "#1F242B"
-PANEL_BUTTON_BORDER = "rgba(255, 255, 255, 51)"
-PANEL_DISABLED_COLOR = "#5B6470"
-PANEL_NODE_COLOR = "#6B7480"
-PANEL_TRACK_RGBA = (255, 255, 255, 36)
-PANEL_BOX_BORDER_RGBA = (255, 255, 255, 107)
-PANEL_ROW_HOVER_RGBA = (255, 255, 255, 16)
-PANEL_ROW_SELECTED_RGBA = (79, 124, 255, 46)
 
-ACCENT_COLOR = "#4F7CFF"
-DIALOG_ERROR_COLOR = "#FF9A92"
-SWATCH_RING_COLOR = "#FFFFFF"
 # 프로젝트 색상 선택지 (색, 스크린 리더용 이름). 첫 번째가 기본값이다.
 PROJECT_COLORS: list[tuple[str, str]] = [
     ("#4F7CFF", "파랑"),
@@ -77,7 +73,7 @@ PROJECT_COLORS: list[tuple[str, str]] = [
 ]
 
 TEXT_NOTIFY_TITLE = "마감이 다가옵니다"
-TEXT_ACTIVE_COUNT = "진행 중 {count}개"
+TEXT_ACTIVE = "진행 중"
 TEXT_SELECTED_COUNT = "{count}개 선택"
 TEXT_SELECT_PROJECT = "{name} 선택"
 TEXT_SELECT_ALL = "전체 선택"
@@ -89,6 +85,13 @@ TEXT_COMPLETE_PROJECT_HINT = "선택한 프로젝트 전체를 완료 처리합�
 TEXT_DELETE_CONFIRM_MANY = (
     "다음 {count}개 프로젝트를 삭제할까요?\n\n{names}\n\n삭제하면 되돌릴 수 없습니다."
 )
+TEXT_SUMMARY_OVERDUE = "지난 마감"
+TEXT_SUMMARY_TODAY = "오늘"
+TEXT_SUMMARY_WEEK = "7일 이내"
+TEXT_CALENDAR = "마감 달력"
+TEXT_DAY_EMPTY = "이 날은 마감 단계가 없습니다"
+TEXT_UPCOMING = "다가오는 일정"
+TEXT_STEP_POSITION = "단계 {index}/{total}"
 TEXT_NO_DUE_LINE = "마감이 정해지지 않았습니다"
 TEXT_ALL_STEPS_DONE = "모든 단계 완료"
 TEXT_STEP_DONE = "완료"
@@ -195,6 +198,11 @@ TEXT_EDGE_MODE = "가장자리에 숨기기"
 TEXT_ALWAYS_ON_TOP = "항상 위에 표시"
 TEXT_SETTINGS = "설정"
 TEXT_SETTINGS_SAVED_HINT = "바꾸면 바로 저장됩니다."
+TEXT_THEME = "테마"
+THEME_NAMES: dict[Theme, str] = {
+    Theme.DARK: "어둡게",
+    Theme.LIGHT: "밝게",
+}
 TEXT_DISPLAY_MODE = "표시 방식"
 TEXT_MODE_FLOATING = "떠 있는 위젯"
 TEXT_MAX_VISIBLE = "접힌 위젯의 프로젝트 수"

@@ -13,8 +13,9 @@ from PySide6.QtWidgets import (
 )
 
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import make_font
+from dday_alarm.ui.style import dialog_stylesheet
 from dday_alarm.ui.views import StoredRowView
-from dday_alarm.ui.widgets import make_font
 
 DIALOG_WIDTH = 480
 DIALOG_MIN_HEIGHT = 320
@@ -29,6 +30,7 @@ class ArchiveDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_ARCHIVE_TITLE)
         self.setMinimumSize(DIALOG_WIDTH, DIALOG_MIN_HEIGHT)
+        self.setStyleSheet(dialog_stylesheet())
         self._rows_layout = QVBoxLayout()
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
         container = QWidget()
@@ -59,7 +61,8 @@ class ArchiveDialog(QDialog):
         self.row_widgets: list[QWidget] = []
         if not rows:
             empty = QLabel(theme.TEXT_ARCHIVE_EMPTY)
-            empty.setStyleSheet(f"color: {theme.OVERLAY_MUTED_COLOR}; padding: 12px")
+            empty.setProperty("tone", "hint")
+            empty.setContentsMargins(12, 12, 12, 12)
             self._rows_layout.addWidget(empty)
             return
         for row in rows:
@@ -75,7 +78,7 @@ class ArchiveDialog(QDialog):
         name.setFont(make_font(13, True))
         detail = QLabel(f"{row.status_text}  ·  {row.detail}")
         detail.setFont(make_font(11))
-        detail.setStyleSheet(f"color: {theme.OVERLAY_MUTED_COLOR}")
+        detail.setProperty("tone", "hint")
         text = QVBoxLayout()
         text.setSpacing(0)
         text.addWidget(name)
@@ -86,7 +89,7 @@ class ArchiveDialog(QDialog):
         restore.clicked.connect(lambda: self.restore_requested.emit(row.project_id))
         delete = QPushButton(theme.TEXT_DELETE_FOREVER)
         delete.setAccessibleName(f"{row.name} {theme.TEXT_DELETE_FOREVER}")
-        delete.setStyleSheet(f"color: {theme.DIALOG_ERROR_COLOR}")
+        delete.setProperty("tone", "danger")
         delete.clicked.connect(lambda: self.delete_requested.emit(row.project_id))
 
         widget = QWidget()

@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import (
-    QColor,
     QContextMenuEvent,
     QEnterEvent,
     QGuiApplication,
@@ -21,10 +20,12 @@ from dday_alarm.models import (
     Settings,
 )
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import BADGE_PADDING, dday_width
 from dday_alarm.ui.overlay import (
     MORE_HEIGHT,
     PADDING,
     ROW_HEIGHT,
+    ROW_PADDING,
     SCREEN_MARGIN,
     SCROLL_ROWS,
     WHEEL_STEP,
@@ -57,11 +58,14 @@ def widget(qtbot):
     return overlay
 
 
-def has_color(image, color: str) -> bool:
-    target = QColor(color).rgb()
-    return any(
-        image.pixel(x, y) == target for x in range(image.width()) for y in range(image.height())
-    )
+def has_badge(widget) -> bool:
+    """배지는 옅은 바탕이라 정해진 색이 없다. 글자 왼쪽 여백이 카드 바탕과 다른지 본다."""
+    image = widget.grab().toImage()
+    label = widget._rows[0].label
+    right = widget.width() - PADDING - ROW_PADDING + BADGE_PADDING
+    x = round(right - dday_width(label)) + 3
+    y = PADDING + ROW_HEIGHT // 2
+    return image.pixel(x, y) != image.pixel(widget.width() // 2, PADDING)
 
 
 def test_rows_are_most_urgent_first_and_limited_to_max_visible():
@@ -624,8 +628,6 @@ def test_zero_opacity_still_receives_mouse_events(qtbot):
 
 
 def test_today_and_overdue_get_red_badge_but_calm_does_not(widget):
-    badge = theme.URGENCY_COLORS[Urgency.TODAY][1]
-
     for urgency, expected in [
         (Urgency.TODAY, True),
         (Urgency.OVERDUE, True),
@@ -633,7 +635,7 @@ def test_today_and_overdue_get_red_badge_but_calm_does_not(widget):
         (Urgency.CALM, False),
     ]:
         widget.set_content([row(label="D-1", urgency=urgency)], 0)
-        assert has_color(widget.grab().toImage(), badge) is expected, urgency
+        assert has_badge(widget) is expected, urgency
 
 
 @pytest.mark.parametrize("urgency", list(Urgency))
@@ -666,12 +668,11 @@ def test_unusual_content_paints_without_crashing(widget, item):
 
 
 def test_long_name_does_not_cover_dday_badge(widget):
-    badge = theme.URGENCY_COLORS[Urgency.TODAY][1]
     item = OverlayRow("가" * 200, "#4F7CFF", "나" * 200, "D-DAY 17:00", Urgency.TODAY)
 
     widget.set_content([item], 0)
 
-    assert has_color(widget.grab().toImage(), badge)
+    assert has_badge(widget)
 
 
 def test_empty_state_paints_message_in_its_color(widget):
