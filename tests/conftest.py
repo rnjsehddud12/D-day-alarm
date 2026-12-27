@@ -1,3 +1,4 @@
+import gc
 import os
 import uuid
 import winreg
@@ -11,7 +12,18 @@ from dday_alarm.ui import theme
 # 테스트 중에 창이나 트레이 아이콘이 실제 화면에 나타나지 않게 한다.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# 자동 GC는 아무 스레드에서나 돈다. 작업 스레드에서 돌면 앞 테스트가 남긴 Qt 객체를 그 스레드에서
+# 지우다가 프로세스가 죽는다(access violation). subprocess.run도 출력을 읽을 때 스레드를 만든다.
+# 그래서 끄고 메인 스레드에서만 치운다. 앱은 스레드를 쓰지 않아 해당하지 않는다.
+gc.disable()
+
 TEST_REGISTRY_ROOT = r"Software\DdayAlarmTests"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def collect_garbage_on_main_thread():
+    yield
+    gc.collect()
 
 
 @pytest.fixture(autouse=True)

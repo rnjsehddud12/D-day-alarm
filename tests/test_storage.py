@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -158,6 +159,31 @@ def test_failed_replace_keeps_existing_file_and_removes_tmp(monkeypatch):
             storage.save(AppData())
 
     assert storage.data_path().read_text(encoding="utf-8") == before
+    assert not (storage.data_dir() / "data.json.tmp").exists()
+
+
+@pytest.mark.parametrize("failures", [1, len(storage.REPLACE_RETRY_DELAYS_S)])
+def test_save_retries_when_file_is_briefly_locked(monkeypatch, failures):
+    storage.save(AppData())
+    real_replace = os.replace
+    slept = []
+    attempts = []
+
+    def locked_at_first(src, dst):
+        attempts.append(dst)
+        if len(attempts) <= failures:
+            raise PermissionError("다른 프로그램이 파일을 사용 중")
+        real_replace(src, dst)
+
+    # 날짜별 백업도 같은 함수를 쓰므로 이미 만들어 둔 상태에서 센다.
+    storage.save(AppData())
+    monkeypatch.setattr(storage.time, "sleep", slept.append)
+    monkeypatch.setattr(storage.os, "replace", locked_at_first)
+    storage.save(AppData(projects=[Project(name="새것", color="#000000")]))
+
+    assert [p.name for p in storage.load().data.projects] == ["새것"]
+    assert attempts == [storage.data_path()] * (failures + 1)
+    assert slept == list(storage.REPLACE_RETRY_DELAYS_S[:failures])
     assert not (storage.data_dir() / "data.json.tmp").exists()
 
 

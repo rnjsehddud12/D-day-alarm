@@ -41,11 +41,16 @@ class CommandServer(QObject):
         while self._server.hasPendingConnections():
             socket = self._server.nextPendingConnection()
             socket.disconnected.connect(socket.deleteLater)
-            socket.readyRead.connect(lambda socket=socket: self._on_ready_read(socket))
+            # 소켓을 붙잡는 람다를 연결하면 Qt가 소켓을 지우는 도중에 그 참조가 풀리면서
+            # 프로세스가 죽는다(pure virtual call). 그래서 sender()로 찾는다.
+            socket.readyRead.connect(self._on_ready_read)
             if socket.canReadLine():
-                self._on_ready_read(socket)
+                self._answer(socket)
 
-    def _on_ready_read(self, socket: QLocalSocket) -> None:
+    def _on_ready_read(self) -> None:
+        self._answer(self.sender())
+
+    def _answer(self, socket: QLocalSocket) -> None:
         if not socket.canReadLine():
             if socket.bytesAvailable() > MAX_MESSAGE_BYTES:
                 socket.abort()

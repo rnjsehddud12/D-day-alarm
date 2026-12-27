@@ -1,6 +1,5 @@
 """MCP 규약, 켜진 앱과의 통신, 앱이 꺼졌을 때의 파일 수정."""
 
-import gc
 import io
 import json
 import subprocess
@@ -18,18 +17,6 @@ from dday_alarm.models import AppData, Project, Settings
 from dday_alarm.ui import theme
 
 PROCESS_TIMEOUT_S = 30
-
-
-@pytest.fixture(autouse=True)
-def no_gc_in_worker_threads():
-    """앞선 테스트가 남긴 Qt 객체를 작업 스레드의 GC가 지우면 프로세스가 죽는다.
-
-    subprocess도 출력을 읽을 때 스레드를 만든다. 앱은 스레드를 쓰지 않아 해당하지 않는다.
-    """
-    gc.collect()
-    gc.disable()
-    yield
-    gc.enable()
 
 
 def quiet_data(*names: str) -> AppData:

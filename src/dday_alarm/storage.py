@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,6 +22,9 @@ BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전, Claude 변경 전)마다
 DAILY_BACKUP_PREFIX = "data-"
 IMPORT_BACKUP_PREFIX = "before-import-"
 CLAUDE_BACKUP_PREFIX = "before-claude-"
+# 백신이나 검색 색인이 파일을 잠깐 잡고 있으면 교체가 거부된다.
+# 화면이 멈춰 보이지 않게 합쳐서 0.3초만 기다린다.
+REPLACE_RETRY_DELAYS_S = (0.05, 0.1, 0.15)
 
 
 def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
@@ -211,9 +215,20 @@ def _write_atomic(
             os.fsync(file.fileno())
         if before_replace is not None:
             before_replace(path)
-        os.replace(tmp_path, path)
+        _replace(tmp_path, path)
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def _replace(source: Path, target: Path) -> None:
+    """os.replace. 다른 프로그램이 잠깐 막으면 다시 시도하고, 계속 막히면 PermissionError."""
+    for delay in REPLACE_RETRY_DELAYS_S:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    os.replace(source, target)
 
 
 def _keep_previous(path: Path) -> None:
@@ -238,7 +253,7 @@ def _backup_daily(path: Path) -> None:
     tmp_path = target.with_name(target.name + ".tmp")
     try:
         shutil.copy2(path, tmp_path)
-        os.replace(tmp_path, target)
+        _replace(tmp_path, target)
     finally:
         tmp_path.unlink(missing_ok=True)
     _prune_backups(DAILY_BACKUP_PREFIX)
