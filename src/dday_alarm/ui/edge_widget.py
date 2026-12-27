@@ -8,7 +8,6 @@ from PySide6.QtGui import (
     QGuiApplication,
     QMouseEvent,
     QPainter,
-    QPaintEvent,
 )
 
 from dday_alarm.ui import theme
@@ -145,8 +144,7 @@ class EdgeWidget(OverlayWidget):
             return qcolor("u_relaxed")
         return qcolor(theme.URGENCY_TOKENS[self._rows[0].urgency])
 
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
+    def paint(self, painter: QPainter) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self._peeking:
             self._paint_tab(painter)

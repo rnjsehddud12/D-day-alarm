@@ -75,6 +75,8 @@ D-day-alarm/
 │     ├─ step_preview.py # 목록에서 차후 단계 미리보기
 │     ├─ backup_dialog.py # 백업 목록에서 되돌리기
 │     ├─ detail_panel.py
+│     ├─ settings_dialog.py  # 설정 창
+│     ├─ settings_preview.py # 설정 창 안의 접힌 위젯 미리보기
 │     ├─ widgets.py      # 패널 공용 부품 (아이콘 버튼, 진행도 막대 등)
 │     └─ project_dialog.py
 ├─ scripts/              # 예시 데이터, 자원 측정

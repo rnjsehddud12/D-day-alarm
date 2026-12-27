@@ -23,6 +23,7 @@ from dday_alarm.storage import BACKUP_KEEP
 from dday_alarm.ui import theme
 from dday_alarm.ui.dday import make_font
 from dday_alarm.ui.overlay import SCROLL_ROWS
+from dday_alarm.ui.settings_preview import PREVIEW_WIDTH, SettingsPreview
 from dday_alarm.ui.style import dialog_stylesheet
 from dday_alarm.ui.widgets import CheckBox, RadioButton
 
@@ -70,7 +71,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, autostart: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_SETTINGS)
-        self.setMinimumWidth(DIALOG_WIDTH)
+        self.setMinimumWidth(DIALOG_WIDTH + PREVIEW_WIDTH)
         self.setFont(make_font(FONT_SIZE))
         self.setStyleSheet(dialog_stylesheet())
         self._opacity = settings.opacity  # 테마 때문에 제한하기 전의 값
@@ -233,11 +234,29 @@ class SettingsDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
 
+        self.preview = SettingsPreview(settings)
+        self._connect_preview()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addLayout(content, 1)
+        body.addWidget(self.preview)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addLayout(content)
+        layout.addLayout(body)
         layout.addWidget(footer)
+
+    def _connect_preview(self) -> None:
+        """화면 설정이 바뀌면 미리보기도 바꾼다. 실제 위젯에는 앱이 같은 신호를 받아 적용한다."""
+        apply = self.preview.apply
+        self.edge_mode_changed.connect(
+            lambda edge: apply(display_mode=DisplayMode.EDGE if edge else DisplayMode.FLOATING)
+        )
+        self.max_visible_changed.connect(lambda count: apply(max_visible=count))
+        self.show_all_changed.connect(lambda show_all: apply(show_all_projects=show_all))
+        self.opacity_changed.connect(lambda opacity, _save: apply(opacity=opacity))
+        self.dday_minutes_changed.connect(lambda shown: apply(dday_show_minutes=shown))
 
     @staticmethod
     def _add_group(content: QVBoxLayout, title: str) -> QFormLayout:
@@ -295,6 +314,7 @@ class SettingsDialog(QDialog):
     def _on_theme_chosen(self, chosen: Theme) -> None:
         self._sync_opacity_range(chosen)
         self.theme_changed.emit(chosen)
+        self.preview.apply(theme=chosen)  # 앱이 색을 바꾼 뒤에 다시 그린다.
 
     def _sync_opacity_range(self, chosen: Theme) -> None:
         """테마마다 고를 수 있는 불투명도가 다르다. 범위 때문에 바뀐 값은 저장하지 않는다."""

@@ -356,7 +356,10 @@ class OverlayWidget(QWidget):
         painter.drawRoundedRect(area, 4, 4)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
+        self.paint(QPainter(self))
+
+    def paint(self, painter: QPainter) -> None:
+        """왼쪽 위가 (0, 0)인 자리에 그린다. 설정 창의 미리보기도 이걸로 그린다."""
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(qcolor("frame_border"))
         painter.setBrush(self._background)

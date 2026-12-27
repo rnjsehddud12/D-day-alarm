@@ -1,12 +1,12 @@
 from datetime import timedelta
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from dday_alarm import storage, winapi
 from dday_alarm.app import AppController
-from dday_alarm.models import AppData, DisplayMode, Milestone, Project, Settings, now_local
+from dday_alarm.models import AppData, DisplayMode, Milestone, Project, Settings, Theme, now_local
 from dday_alarm.ui import theme
 from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.settings_dialog import FONT_SIZE, SettingsDialog, notify_label
@@ -324,7 +324,7 @@ def test_dialog_fits_a_small_laptop_screen(make_dialog):
     size = make_dialog().sizeHint()
 
     assert size.height() <= 640
-    assert size.width() <= 520
+    assert size.width() <= 900
 
 
 def test_dialog_uses_the_same_font_as_the_panels(make_dialog):
@@ -344,3 +344,76 @@ def test_notify_hour_is_shown_and_saved(make_dialog, make_controller):
     controller.open_settings()
 
     assert storage.load().data.settings.notify_hour == 7
+
+
+# --- 미리보기
+
+
+def test_preview_follows_count_and_keeps_more_count(make_dialog):
+    dialog = make_dialog(Settings(max_visible=3))
+    total = len(theme.PREVIEW_PROJECTS)
+    assert (len(dialog.preview.widget._rows), dialog.preview.widget._more_count) == (3, total - 3)
+
+    dialog.max_visible_spin.setValue(10)  # 최대로 올려도 "외 N개"가 남아야 차이가 보인다.
+    assert (len(dialog.preview.widget._rows), dialog.preview.widget._more_count) == (10, total - 10)
+    assert total > 10
+
+    dialog.show_all_radio.setChecked(True)
+    assert (len(dialog.preview.widget._rows), dialog.preview.widget._more_count) == (total, 0)
+
+
+def test_preview_changes_while_dragging_opacity(make_dialog):
+    dialog = make_dialog(Settings(opacity=1.0))
+    before = dialog.preview.grab().toImage()
+
+    dialog.opacity_slider.setSliderDown(True)
+    dialog.opacity_slider.setValue(50)
+
+    assert dialog.preview.widget._background.alpha() == 128
+    assert dialog.preview.grab().toImage() != before
+
+
+def test_preview_follows_mode_theme_and_minutes(make_dialog):
+    dialog = make_dialog(Settings(opacity=0.4))
+
+    dialog.edge_radio.setChecked(True)
+    assert isinstance(dialog.preview.widget, EdgeWidget)
+    assert dialog.preview.widget.is_peeking()
+    dialog.floating_radio.setChecked(True)
+    assert not isinstance(dialog.preview.widget, EdgeWidget)
+
+    label = dialog.preview.widget._rows[0].label
+    dialog.dday_minutes_check.setChecked(True)
+    assert dialog.preview.widget._rows[0].label != label
+
+    dialog.theme_buttons[Theme.LIGHT].setChecked(True)  # 밝은 테마는 최소 85%
+    assert dialog.preview.widget._background.alpha() == round(0.85 * 255)
+
+
+def test_preview_draws_the_widget_over_the_desktop(make_dialog):
+    preview = make_dialog(Settings(opacity=1.0)).preview
+    preview.resize(preview.sizeHint())
+    image = preview.grab().toImage()
+
+    ratio = image.devicePixelRatio()
+    # 위젯 첫 행의 빈 곳. 위젯을 그리지 않으면 바탕화면 색이 보인다.
+    inside = image.pixelColor(round((preview.width() / 2) * ratio), round(22 * ratio))
+    assert inside.name().upper() != theme.PREVIEW_DESKTOP
+
+
+def test_preview_does_not_touch_app_settings_or_survive_the_dialog(qapp, make_dialog):
+    settings = Settings(max_visible=3)
+    dialog = make_dialog(settings)
+    hidden = list(dialog.preview._widgets.values())
+    gone = []
+    for widget in hidden:
+        widget.destroyed.connect(lambda: gone.append(True))
+
+    dialog.max_visible_spin.setValue(8)
+    dialog.show()
+    assert settings.max_visible == 3
+    assert not any(widget.isVisible() for widget in hidden)
+
+    dialog.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert len(gone) == 2

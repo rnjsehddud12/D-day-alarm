@@ -212,6 +212,27 @@ TEXT_SHOW_LIMITED = "최대"
 TEXT_SHOW_LIMITED_TAIL = '까지 보이고 나머지는 "외 N개"'
 TEXT_SHOW_ALL = "프로젝트 모두 보이기 ({rows}개가 넘으면 스크롤)"
 TEXT_OPACITY = "불투명도"
+TEXT_PREVIEW = "미리보기 (예시 일정)"
+# 설정 창 미리보기의 바탕화면. 사용자의 배경화면을 흉내 낸 것이라 테마를 따르지 않는다.
+PREVIEW_DESKTOP = "#3D59B0"
+PREVIEW_PAGE = "#FFFFFF"
+PREVIEW_PAGE_TEXT = "#8A93A3"
+PREVIEW_CAPTION = "#FFFFFF"
+# 이름, 단계, 색, 오늘부터 남은 날
+PREVIEW_PROJECTS = [
+    ("회로이론 과제", "제출", "#E86A8A", 0),
+    ("캡스톤 디자인", "시제품 시연", "#4F7CFF", 2),
+    ("토익 시험", "실전 모의고사", "#2BB8A3", 5),
+    ("공채 지원", "서류 마감", "#9B7BE8", 9),
+    ("전자회로 시험", "기말고사", "#DDA544", 12),
+    ("동아리 발표", "자료 완성", "#4F7CFF", 15),
+    ("자격증 접수", "원서 접수", "#E86A8A", 20),
+    ("졸업 논문", "초안 제출", "#2BB8A3", 27),
+    ("인턴 면접", "1차 면접", "#9B7BE8", 33),
+    ("포트폴리오", "정리 완료", "#DDA544", 40),
+    ("영어 회화", "수료", "#4F7CFF", 52),
+    ("여행 준비", "예약 마감", "#E86A8A", 60),
+]
 TEXT_NOTIFY = "마감 알림"
 TEXT_NOTIFY_HOUR = "날짜만 정한 마감은"
 TEXT_NOTIFY_HOUR_SUFFIX = "시"
