@@ -5,6 +5,7 @@ import sys
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QDate, QLockFile, QPoint, Qt, QTimer
@@ -1304,3 +1305,23 @@ def test_app_starts_again_after_previous_process_died(qtbot, launch):
     wait_until_listening(qtbot)
 
     assert restarted.poll() is None
+
+
+@pytest.mark.parametrize("separate_data", [True, False])
+def test_only_the_real_app_repairs_autostart(monkeypatch, tmp_path, separate_data):
+    """측정이나 개발용으로 켠 앱이 사용자의 자동 실행을 바꾸면 안 된다."""
+    calls = []
+    fake = MagicMock()
+    fake.repair_autostart.side_effect = lambda: calls.append("repair")
+    if not separate_data:
+        monkeypatch.delenv(storage.DATA_DIR_ENV)
+        monkeypatch.setenv("APPDATA", str(tmp_path))
+    for name in ("QApplication", "SingleInstance", "CommandServer", "apply_theme", "signal"):
+        monkeypatch.setattr(app_module, name, MagicMock())
+    monkeypatch.setattr(app_module, "configure_logging", lambda: None)
+    monkeypatch.setattr(app_module, "load_data_or_notify", AppData)
+    monkeypatch.setattr(app_module, "AppController", lambda _data: fake)
+
+    app_module.run()
+
+    assert calls == ([] if separate_data else ["repair"])

@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from math import ceil
 from pathlib import PureWindowsPath
-from typing import Any
+from typing import Any, Self
 
 from dday_alarm.models import (
     AppData,
@@ -53,6 +53,13 @@ class MilestoneInput:
     due: datetime
     kind: MilestoneKind = MilestoneKind.GOAL
     id: str | None = None
+    auto_done: bool = False
+
+    @classmethod
+    def of(cls, milestone: Milestone) -> Self:
+        return cls(
+            milestone.title, milestone.due, milestone.kind, milestone.id, milestone.auto_done
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +207,25 @@ def all_milestones_done(project: Project) -> bool:
 def set_milestone_done(milestone: Milestone, done: bool, now: datetime) -> None:
     milestone.done = done
     milestone.done_at = now if done else None
+    if not done and milestone.due <= now:
+        # 이미 지난 단계를 되돌렸다면 직접 챙기겠다는 뜻이다. 켜 두면 곧바로 다시 완료된다.
+        milestone.auto_done = False
+
+
+def complete_passed_milestones(data: AppData, now: datetime) -> bool:
+    """때가 지난 자동 완료 단계를 완료한다. 바뀐 것이 있으면 True.
+
+    완료 시각은 지금이 아니라 마감 시각이다. 앱이 꺼져 있었어도 결과가 같다.
+    """
+    changed = False
+    for project in data.projects:
+        if project.status is not ProjectStatus.ACTIVE:
+            continue
+        for milestone in project.milestones:
+            if milestone.auto_done and not milestone.done and milestone.due <= now:
+                milestone.done, milestone.done_at = True, milestone.due
+                changed = True
+    return changed
 
 
 def complete_current_milestone(project: Project, now: datetime) -> bool:
@@ -308,14 +334,20 @@ def _apply_milestones(project: Project, inputs: Iterable[MilestoneInput]) -> Non
         title = values.title.strip() or DEFAULT_MILESTONE_TITLE
         milestone = existing.get(values.id)
         if milestone is None:
-            result.append(Milestone(kind=values.kind, title=title, due=values.due))
+            result.append(
+                Milestone(kind=values.kind, title=title, due=values.due, auto_done=values.auto_done)
+            )
             continue
         # 마감을 옮기면 새 일정이므로 알림을 다시 받는다.
         if milestone.due != values.due:
             milestone.notified_hours = []
+            if milestone.auto_done and milestone.done_at == milestone.due:
+                # 저절로 완료된 일정이 미뤄졌으면 다시 기다린다. 여전히 지났으면 곧 다시 완료된다.
+                milestone.done, milestone.done_at = False, None
         milestone.kind = values.kind
         milestone.title = title
         milestone.due = values.due
+        milestone.auto_done = values.auto_done
         result.append(milestone)
     project.milestones = sorted(result, key=lambda milestone: milestone.due)
 

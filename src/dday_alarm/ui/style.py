@@ -90,6 +90,15 @@ def dialog_stylesheet() -> str:
     return (
         f'[tone="hint"] {{ color: {color("faint")} }}'
         f'[tone="danger"] {{ color: {color("alert")} }}'
+        '[tone="heading"] { font-weight: bold }'
+        f'[tone="caption"] {{ color: {color("sub")} }}'
+        f"QFrame#rule {{ background: {color('line')}; border: none }}"
+        f"QFrame#footer {{ background: {color('bar')}; border-top: 1px solid {color('line')} }}"
+        f'QPushButton[tone="plain"] {{ color: {color("text")}; background: {color("field")};'
+        f" border: 1px solid {color('field_border')}; border-radius: 6px; padding: 5px 14px }}"
+        f'QPushButton[tone="plain"]:hover {{ border-color: {color("check")} }}'
+        f'QPushButton[tone="plain"]:pressed {{ background: {color("hover")} }}'
+        f'QPushButton[tone="plain"]:focus {{ border-color: {color("accent")} }}'
         f"QFrame#segments {{ background: {color('field')};"
         f" border: 1px solid {color('field_border')}; border-radius: 6px }}"
         f"QFrame#segments QPushButton {{ color: {color('sub')}; background: transparent;"

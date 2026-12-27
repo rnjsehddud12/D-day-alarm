@@ -21,13 +21,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
-    QColor,
     QCursor,
-    QFont,
     QGuiApplication,
-    QIcon,
-    QPainter,
-    QPixmap,
 )
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
@@ -41,7 +36,6 @@ from PySide6.QtWidgets import (
 )
 
 from dday_alarm import __version__, launcher, storage, winapi
-from dday_alarm.board import JobResult, set_job_result
 from dday_alarm.command_server import CommandServer
 from dday_alarm.ipc import command_server_name, instance_server_name
 from dday_alarm.logic import (
@@ -50,6 +44,7 @@ from dday_alarm.logic import (
     archive_project,
     attach_resources,
     complete_current_milestone,
+    complete_passed_milestones,
     complete_project,
     dday_info,
     delete_project,
@@ -84,6 +79,7 @@ from dday_alarm.ui.board_dialog import BoardDialog
 from dday_alarm.ui.detail_panel import DetailPanel
 from dday_alarm.ui.edge_widget import EdgeWidget
 from dday_alarm.ui.expanded_list import ExpandedList
+from dday_alarm.ui.icon import app_icon
 from dday_alarm.ui.overlay import OverlayWidget, overlay_rows
 from dday_alarm.ui.overview_panel import CalendarState
 from dday_alarm.ui.project_dialog import ProjectDialog
@@ -93,6 +89,7 @@ from dday_alarm.ui.style import apply_theme, dialog_stylesheet
 from dday_alarm.ui.views import (
     DetailView,
     ListView,
+    backup_rows,
     board_columns,
     detail_view,
     list_view,
@@ -110,7 +107,6 @@ MEMO_SAVE_DELAY_MS = 800
 FULLSCREEN_CONFIRM_CHECKS = 2
 INSTANCE_LOCK_TIMEOUT_MS = 5_000
 INSTANCE_CONNECT_TIMEOUT_MS = 1_000
-TRAY_ICON_SIZE = 64
 LOG_FILE_NAME = "dday_alarm.log"
 LOG_MAX_BYTES = 256 * 1024
 
@@ -184,24 +180,6 @@ def position_from_settings(position: dict | None) -> QPoint | None:
 def edge_y_from_settings(position: dict | None) -> int | None:
     value = position.get("edge_y") if position else None
     return value if type(value) is int else None
-
-
-def create_tray_icon() -> QIcon:
-    pixmap = QPixmap(TRAY_ICON_SIZE, TRAY_ICON_SIZE)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(theme.TRAY_ICON_COLOR))
-    painter.drawRoundedRect(pixmap.rect(), 14, 14)
-    font = QFont()
-    font.setBold(True)
-    font.setPixelSize(44)
-    painter.setFont(font)
-    painter.setPen(QColor(theme.TRAY_ICON_TEXT_COLOR))
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "D")
-    painter.end()
-    return QIcon(pixmap)
 
 
 class AppController(QObject):
@@ -278,7 +256,7 @@ class AppController(QObject):
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
 
-        self.tray = QSystemTrayIcon(create_tray_icon(), self)
+        self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.messageClicked.connect(self._on_notification_clicked)
@@ -376,21 +354,24 @@ class AppController(QObject):
 
     def refresh(self) -> None:
         now = now_local()
+        completed = complete_passed_milestones(self._data, now)
         self.overlay.set_content(*overlay_rows(self._data, now))
         tooltip = tray_tooltip(self._data, now)
         if tooltip != self.tray.toolTip():
             self.tray.setToolTip(tooltip)
         self._refresh_panel(now)
-        self._send_due_notifications(now)
+        notified = self._send_due_notifications(now)
+        if completed or notified:
+            # 저장에 실패해도 이번 실행에서는 다시 알리지 않는다.
+            self._save()
 
-    def _send_due_notifications(self, now: datetime) -> None:
+    def _send_due_notifications(self, now: datetime) -> bool:
+        """알림을 보내고, 보낸 기록이 바뀌어 저장이 필요한지를 돌려준다."""
         notifications, changed = take_due_notifications(self._data, now)
         if notifications:
             self._notified_project_id = notifications[0].project_id
             self.tray.showMessage(theme.TEXT_NOTIFY_TITLE, notification_body(notifications, now))
-        if changed:
-            # 저장에 실패해도 이번 실행에서는 다시 보내지 않는다.
-            self._save()
+        return changed
 
     def _on_notification_clicked(self) -> None:
         if self._notified_project_id is not None:
@@ -452,7 +433,6 @@ class AppController(QObject):
         content.edit_clicked.connect(lambda: self.open_edit_project(project_id))
         content.complete_clicked.connect(lambda: self.mark_project_done(project_id))
         content.archive_clicked.connect(lambda: self.archive(project_id))
-        content.job_result_clicked.connect(lambda result: self.set_job_result(project_id, result))
         content.memo_changed.connect(lambda memo: self.set_memo(project_id, memo))
         content.delete_clicked.connect(lambda: self.confirm_delete_project(project_id))
         return content
@@ -737,12 +717,6 @@ class AppController(QObject):
             self.memo_save_timer.stop()
             self._save()
 
-    def set_job_result(self, project_id: str, result: JobResult) -> None:
-        project = find_project(self._data, project_id)
-        if project is not None:
-            set_job_result(project, result)
-            self._after_data_change()
-
     def open_settings(self) -> None:
         if self._settings_dialog is not None:
             self._settings_dialog.activateWindow()
@@ -761,6 +735,8 @@ class AppController(QObject):
         dialog.reset_position_clicked.connect(self.reset_position)
         dialog.export_clicked.connect(self.export_data)
         dialog.import_clicked.connect(self.import_data)
+        dialog.backups_clicked.connect(self.open_backups)
+        dialog.notify_hour_changed.connect(self.set_notify_hour)
         self._settings_dialog = dialog
         try:
             dialog.exec()
@@ -785,8 +761,25 @@ class AppController(QObject):
         if self._import_blocked():
             return
         path = self._choose_import_path()
-        if path is None:
+        if path is not None:
+            self._replace_with_file(path, theme.TEXT_IMPORT)
+
+    def open_backups(self) -> None:
+        """백업을 고르면 가져오기와 같은 확인과 백업을 거쳐 되돌린다."""
+        if self._import_blocked():
             return
+        # 드물게 여는 창이므로 그때 불러온다 (SPEC §10).
+        from dday_alarm.ui.backup_dialog import BackupDialog
+
+        rows = backup_rows(storage.list_backups(), now_local())
+        dialog = BackupDialog(rows, self._settings_dialog)
+        dialog.exec()
+        path = dialog.chosen
+        dialog.deleteLater()
+        if path is not None:
+            self._replace_with_file(path, theme.TEXT_ROLL_BACK)
+
+    def _replace_with_file(self, path: Path, action: str) -> None:
         try:
             incoming = storage.read_export(path)
         except storage.InvalidDataError as error:
@@ -798,7 +791,7 @@ class AppController(QObject):
             self._show_message(theme.TEXT_IMPORT_FAILED.format(error=error), warning=True)
             return
         # 확인창이 떠 있는 동안에도 트레이 메뉴로 프로젝트 창을 열 수 있어서 다시 확인한다.
-        if not self._confirm_import(path, incoming) or self._import_blocked():
+        if not self._confirm_import(path, incoming, action) or self._import_blocked():
             return
         try:
             backup = storage.backup_before_import(self._data)
@@ -891,14 +884,16 @@ class AppController(QObject):
         )
         return Path(path) if path else None
 
-    def _confirm_import(self, path: Path, incoming: AppData) -> bool:
+    def _confirm_import(
+        self, path: Path, incoming: AppData, action: str = theme.TEXT_IMPORT
+    ) -> bool:
         text = theme.TEXT_IMPORT_CONFIRM.format(
             path=path, current=len(self._data.projects), incoming=len(incoming.projects)
         )
         box = QMessageBox(
             QMessageBox.Icon.Warning, theme.APP_NAME, text, parent=self._settings_dialog
         )
-        import_button = box.addButton(theme.TEXT_IMPORT, QMessageBox.ButtonRole.DestructiveRole)
+        import_button = box.addButton(action, QMessageBox.ButtonRole.DestructiveRole)
         cancel_button = box.addButton(theme.TEXT_CANCEL, QMessageBox.ButtonRole.RejectRole)
         # 실수로 Enter를 눌러도 바뀌지 않게 한다.
         box.setDefaultButton(cancel_button)
@@ -951,6 +946,10 @@ class AppController(QObject):
 
     def set_notify_offsets(self, hours: list[int]) -> None:
         update_settings(self._data, default_notify_offsets_hours=list(hours))
+        self._save()
+
+    def set_notify_hour(self, hour: int) -> None:
+        update_settings(self._data, notify_hour=hour)
         self._save()
 
     def open_archive(self) -> None:
@@ -1140,6 +1139,18 @@ class AppController(QObject):
         if self._settings_dialog is not None:
             self._settings_dialog.sync_autostart(actual)
 
+    def repair_autostart(self) -> None:
+        """앱 폴더를 옮긴 뒤 처음 켰을 때 자동 실행 등록을 새 위치로 고친다."""
+        try:
+            repaired = winapi.repair_autostart()
+        except OSError:
+            logger.exception("자동 실행 위치를 고치지 못했습니다")
+            return
+        if repaired:
+            logger.info("자동 실행을 새 위치로 고쳤습니다")
+            self.autostart_action.setChecked(True)
+            self.tray.showMessage(theme.APP_NAME, theme.TEXT_AUTOSTART_REPAIRED)
+
     def _save(self) -> bool:
         """저장했으면 True. 실패는 여기서 알리므로 대부분의 호출은 결과를 보지 않아도 된다."""
         try:
@@ -1223,6 +1234,7 @@ def run() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(theme.APP_NAME)
+    app.setWindowIcon(app_icon())
     # 트레이 앱이므로 안내창을 닫아도 종료되면 안 된다.
     app.setQuitOnLastWindowClosed(False)
     app.setStyle("Fusion")
@@ -1242,6 +1254,9 @@ def run() -> int:
     controller = AppController(data)
     instance.activated.connect(controller.on_second_launch)
     controller.start()
+    if storage.DATA_DIR_ENV not in os.environ:
+        # 개발이나 측정용으로 따로 켠 앱이 사용자의 자동 실행을 바꾸면 안 된다.
+        controller.repair_autostart()
     commands = CommandServer(command_server_name(storage.data_dir()), controller.run_command)
     commands.start()
     return app.exec()

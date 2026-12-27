@@ -13,7 +13,7 @@ from typing import Any, BinaryIO
 
 from dday_alarm import __version__, ipc, storage
 from dday_alarm.commands import COMMANDS, CommandError, Context, execute, find_command
-from dday_alarm.logic import normalize_url
+from dday_alarm.logic import complete_passed_milestones, normalize_url
 from dday_alarm.models import now_local
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,9 @@ def _run_on_file(name: str, arguments: Any, directory: Path, read_only: bool) ->
     path = storage.data_path()
     # storage.load는 깨진 파일을 옮겨 버린다. 그 판단과 안내는 앱에 맡기고 여기서는 건드리지 않는다.
     data = storage.read_export(path) if path.exists() else storage.LoadResult().data
-    context = Context(data, now_local(), directory, lambda: storage.backup_before_claude(data))
+    now = now_local()
+    complete_passed_milestones(data, now)  # 앱이 켜져 있었다면 이미 했을 일이다.
+    context = Context(data, now, directory, lambda: storage.backup_before_claude(data))
     result = execute(context, name, arguments)
     if not read_only:
         if ipc.is_app_running(directory):

@@ -11,6 +11,7 @@ from dday_alarm import storage
 from dday_alarm.app import AppController
 from dday_alarm.models import AppData, DisplayMode, Project, Settings
 from dday_alarm.ui import theme
+from dday_alarm.ui.backup_dialog import BackupDialog
 from dday_alarm.ui.edge_widget import EdgeWidget
 
 
@@ -331,4 +332,64 @@ def test_import_confirmation_defaults_to_cancel(controller, tmp_path):
 
     assert confirmed is False
     assert seen[0][0] == theme.TEXT_CANCEL
-    assert "1개 → 가져온 뒤 2개" in seen[0][1]
+    assert "1개 → 바꾼 뒤 2개" in seen[0][1]
+
+
+# --- 백업 목록에서 되돌리기
+
+
+def test_backups_are_listed_newest_first_without_broken_files(clock):
+    clock.current = datetime(2026, 12, 21, 9, 0)
+    storage.save(data_named("하나"))
+    storage.save(data_named("하나", "둘"))
+    daily = storage.backup_dir() / "data-20261221.json"
+    os.utime(daily, (1_000_000_000, 1_000_000_000))
+    imported = storage.backup_before_import(data_named("가", "나", "다"))
+    (storage.backup_dir() / "data-20261220.json").write_text("{", encoding="utf-8")
+    (storage.backup_dir() / "직접 넣은 파일.json").write_text("{}", encoding="utf-8")
+
+    backups = storage.list_backups()
+
+    assert [(b.path, b.project_count) for b in backups] == [(imported, 3), (daily, 1)]
+
+
+def test_no_backup_folder_means_empty_list():
+    assert storage.list_backups() == []
+
+
+def choose_first_backup(controller) -> None:
+    def step() -> None:
+        dialog = next(w for w in QApplication.topLevelWidgets() if isinstance(w, BackupDialog))
+        if dialog.restore_buttons:
+            dialog.restore_buttons[0].click()
+        else:
+            dialog.close_button.click()
+
+    QTimer.singleShot(0, step)
+    controller.open_backups()
+
+
+def test_roll_back_replaces_data_and_keeps_current_state(controller, messages, monkeypatch):
+    storage.backup_before_claude(data_named("예전"))
+    monkeypatch.setattr(controller, "_confirm_import", lambda *_args: True)
+
+    choose_first_backup(controller)
+
+    assert [p.name for p in storage.load().data.projects] == ["예전"]
+    (kept,) = storage.backup_dir().glob("before-import-*.json")
+    assert names_in(kept) == ["지금"]
+
+
+def test_roll_back_can_be_cancelled(controller, messages, monkeypatch):
+    storage.backup_before_claude(data_named("예전"))
+    monkeypatch.setattr(controller, "_confirm_import", lambda *_args: False)
+
+    choose_first_backup(controller)
+
+    assert [p.name for p in controller._data.projects] == ["지금"]
+
+
+def test_empty_backup_list_can_be_closed(controller, messages):
+    choose_first_backup(controller)
+
+    assert [p.name for p in controller._data.projects] == ["지금"]

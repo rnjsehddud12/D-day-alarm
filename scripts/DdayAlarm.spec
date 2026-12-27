@@ -37,6 +37,7 @@ exe = EXE(
     a.scripts,
     exclude_binaries=True,
     name="DdayAlarm",
+    icon=str(ROOT / "scripts" / "DdayAlarm.ico"),
     console=False,
     upx=False,
 )

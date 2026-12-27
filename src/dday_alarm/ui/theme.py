@@ -1,14 +1,12 @@
 """UI 문구와 지금 테마의 색. Qt를 import하지 않는다."""
 
-from dday_alarm.board import JobResult, JobStage
+from dday_alarm.board import JobStage
 from dday_alarm.logic import Urgency
 from dday_alarm.models import Category, MilestoneKind, ResourceType, Theme
+from dday_alarm.storage import CLAUDE_BACKUP_PREFIX, DAILY_BACKUP_PREFIX, IMPORT_BACKUP_PREFIX
 from dday_alarm.ui.tokens import THEMES
 
 APP_NAME = "D-day Alarm"
-
-TRAY_ICON_COLOR = "#4F7CFF"
-TRAY_ICON_TEXT_COLOR = "#FFFFFF"
 
 FONT_FAMILY = "Malgun Gothic"
 FONT_FAMILY_DDAY = "Consolas"
@@ -91,6 +89,7 @@ TEXT_SUMMARY_WEEK = "7일 이내"
 TEXT_CALENDAR = "마감 달력"
 TEXT_DAY_EMPTY = "이 날은 마감 단계가 없습니다"
 TEXT_UPCOMING = "다가오는 일정"
+TEXT_NEXT_FROM_DAY = "이날부터 다음 마감까지"
 TEXT_STEP_POSITION = "단계 {index}/{total}"
 TEXT_NO_DUE_LINE = "마감이 정해지지 않았습니다"
 TEXT_ALL_STEPS_DONE = "모든 단계 완료"
@@ -114,7 +113,6 @@ TEXT_BOARD_HINT = "진행 중인 카드를 누르면 상세 패널이 열립니�
 TEXT_BOARD_EMPTY = (
     "분류가 '채용'인 프로젝트가 없습니다. 채용 템플릿을 쓰거나 수정 창에서 분류를 바꾸세요."
 )
-TEXT_RESULT = "결과"
 TEXT_MEMO = "메모"
 TEXT_MEMO_PLACEHOLDER = "자유롭게 적어 두세요. 자동으로 저장됩니다."
 TEXT_FIELD_CATEGORY = "분류"
@@ -143,6 +141,12 @@ TEXT_MILESTONE_KIND = "단계 종류"
 TEXT_MILESTONE_REMOVE = "단계 삭제"
 TEXT_MILESTONE_HAS_TIME = "시각"
 TEXT_MILESTONE_HAS_TIME_HINT = "끄면 날짜만 정하고, 그날이 끝날 때까지를 마감으로 봅니다."
+TEXT_MILESTONE_AUTO = "지나면 완료"
+TEXT_MILESTONE_AUTO_HINT = (
+    "접수 시작, 설명회처럼 직접 끝낼 일이 아닌 일정에 켜세요.\n"
+    "때가 지나면 저절로 완료되고 다음 단계로 넘어갑니다."
+)
+TEXT_MILESTONE_AUTO_NOTE = "지나면 자동 완료"
 TEXT_ADD_MILESTONE = "단계 추가"
 MILESTONE_KIND_NAMES: dict[MilestoneKind, str] = {
     MilestoneKind.START: "출발",
@@ -159,11 +163,6 @@ JOB_STAGE_NAMES: dict[JobStage, str] = {
     JobStage.INTERVIEW: "면접",
     JobStage.OFFER: "최종 합격",
     JobStage.REJECTED: "탈락",
-}
-JOB_RESULT_NAMES: dict[JobResult, str] = {
-    JobResult.PENDING: "진행 중",
-    JobResult.PASSED: "최종 합격",
-    JobResult.FAILED: "탈락",
 }
 CATEGORY_NAMES: dict[Category, str] = {
     Category.GENERAL: "일반",
@@ -198,6 +197,8 @@ TEXT_EDGE_MODE = "가장자리에 숨기기"
 TEXT_ALWAYS_ON_TOP = "항상 위에 표시"
 TEXT_SETTINGS = "설정"
 TEXT_SETTINGS_SAVED_HINT = "바꾸면 바로 저장됩니다."
+TEXT_GROUP_LOOK = "화면"
+TEXT_GROUP_BEHAVIOR = "동작"
 TEXT_THEME = "테마"
 THEME_NAMES: dict[Theme, str] = {
     Theme.DARK: "어둡게",
@@ -205,13 +206,21 @@ THEME_NAMES: dict[Theme, str] = {
 }
 TEXT_DISPLAY_MODE = "표시 방식"
 TEXT_MODE_FLOATING = "떠 있는 위젯"
-TEXT_MAX_VISIBLE = "접힌 위젯의 프로젝트 수"
+TEXT_MAX_VISIBLE = "접힌 위젯"
 TEXT_COUNT_SUFFIX = "개"
 TEXT_SHOW_LIMITED = "최대"
-TEXT_SHOW_LIMITED_TAIL = '까지, 나머지는 "외 N개"'
-TEXT_SHOW_ALL = "모두 보이기 ({rows}개가 넘으면 스크롤)"
+TEXT_SHOW_LIMITED_TAIL = '까지 보이고 나머지는 "외 N개"'
+TEXT_SHOW_ALL = "프로젝트 모두 보이기 ({rows}개가 넘으면 스크롤)"
 TEXT_OPACITY = "불투명도"
 TEXT_NOTIFY = "마감 알림"
+TEXT_NOTIFY_HOUR = "날짜만 정한 마감은"
+TEXT_NOTIFY_HOUR_SUFFIX = "시"
+TEXT_NOTIFY_HOUR_TAIL = "에 알림"
+TEXT_NOTIFY_HOUR_HINT = (
+    "3일 전과 1일 전은 그날의 이 시각에 알립니다.\n"
+    "3시간 전과 1시간 전은 마감 당일 이 시각에 한 번 알립니다.\n"
+    "시각까지 정한 마감은 그 시각을 기준으로 알립니다."
+)
 TEXT_POSITION = "위치"
 TEXT_DDAY_SHOW_MINUTES = "D-day 당일 남은 시간 표시"
 TEXT_AUTOSTART = "컴퓨터 시작 시 실행"
@@ -221,16 +230,25 @@ TEXT_DATA = "데이터"
 TEXT_EXPORT = "내보내기"
 TEXT_IMPORT = "가져오기"
 TEXT_BACKUP_HINT = "하루 한 번 자동으로 백업합니다 (최근 {count}개)."
+TEXT_BACKUPS = "백업에서 되돌리기"
+TEXT_BACKUPS_EMPTY = "아직 백업이 없습니다."
+TEXT_ROLL_BACK = "되돌리기"
+TEXT_BACKUP_DETAIL = "{kind} · 프로젝트 {count}개"
+BACKUP_KIND_NAMES: dict[str, str] = {
+    DAILY_BACKUP_PREFIX: "자동 백업",
+    IMPORT_BACKUP_PREFIX: "가져오기나 되돌리기 직전",
+    CLAUDE_BACKUP_PREFIX: "Claude가 바꾸기 직전",
+}
 TEXT_DATA_FILE_FILTER = "D-day Alarm 데이터 (*.json)"
 TEXT_EXPORT_FILE_NAME = "DdayAlarm-{date}.json"
 TEXT_EXPORT_DONE = "내보냈습니다.\n{path}"
 TEXT_EXPORT_FAILED = "내보내지 못했습니다.\n{error}"
 TEXT_IMPORT_CONFIRM = (
     "지금 데이터를 이 파일의 내용으로 바꿀까요?\n{path}\n\n"
-    "프로젝트: 지금 {current}개 → 가져온 뒤 {incoming}개 (완료, 보관 포함)\n"
+    "프로젝트: 지금 {current}개 → 바꾼 뒤 {incoming}개 (완료, 보관 포함)\n"
     "설정도 함께 바뀝니다. 지금 상태는 백업 폴더에 남겨 둡니다."
 )
-TEXT_IMPORT_DONE = "가져왔습니다. 이전 상태는 여기에 있습니다.\n{path}"
+TEXT_IMPORT_DONE = "바꿨습니다. 이전 상태는 여기에 있습니다.\n{path}"
 TEXT_IMPORT_INVALID = (
     "D-day Alarm 데이터 파일이 아니거나 내용이 잘못되어 가져오지 않았습니다.\n{path}"
 )
@@ -239,6 +257,7 @@ TEXT_IMPORT_BUSY = "열려 있는 프로젝트 창을 먼저 닫아 주세요."
 TEXT_CLAUDE_BUSY = "앱에 프로젝트 창이 열려 있어 바꾸지 않았습니다. 창을 닫고 다시 시도하세요."
 TEXT_QUIT = "종료"
 TEXT_SAVE_FAILED = "저장하지 못했습니다. 앱을 다시 켜면 이번 변경 내용이 사라집니다."
+TEXT_AUTOSTART_REPAIRED = "앱 위치가 바뀌어 자동 실행을 새 위치로 고쳤습니다."
 TEXT_AUTOSTART_FAILED = "컴퓨터 시작 시 실행 설정을 바꾸지 못했습니다."
 TEXT_NO_PROJECTS = "진행 중인 프로젝트 없음"
 TEXT_NOTHING_TO_DO = "할 일 없음"

@@ -151,3 +151,45 @@ def test_many_notifications_are_cut_off_with_count():
 
     assert body.splitlines()[-1] == "외 2건"
     assert len(body.splitlines()) == 4
+
+
+def sent_times(due: datetime, offsets: list[int], notify_hour: int = 9) -> list[str]:
+    """마감 나흘 전부터 분마다 확인했을 때 알림이 간 시각."""
+    data = data_with(Milestone(title="제출", due=due))
+    data.settings = Settings(default_notify_offsets_hours=offsets, notify_hour=notify_hour)
+    now, sent = due - timedelta(days=4), []
+    while now <= due + timedelta(hours=1):
+        if take_due_notifications(data, now)[0]:
+            sent.append(f"{now:%m-%d %H:%M}")
+        now += timedelta(minutes=1)
+    return sent
+
+
+def test_date_only_deadline_is_announced_at_chosen_hour():
+    due = datetime(2027, 1, 8, 23, 59, tzinfo=KST)
+
+    # 하루가 안 되는 시점은 당일에 한 번으로 모은다.
+    assert sent_times(due, [72, 24, 3, 1]) == ["01-05 09:00", "01-07 09:00", "01-08 09:00"]
+    assert sent_times(due, [24], notify_hour=20) == ["01-07 20:00"]
+    assert sent_times(due, []) == []
+
+
+def test_timed_deadline_still_counts_back_from_its_time():
+    due = datetime(2027, 1, 8, 17, 0, tzinfo=KST)
+
+    assert sent_times(due, [24, 3]) == ["01-07 17:00", "01-08 14:00"]
+
+
+@pytest.mark.parametrize("hour", [-1, 24, 99])
+def test_out_of_range_hour_in_file_does_not_crash(hour):
+    assert sent_times(datetime(2027, 1, 8, 23, 59, tzinfo=KST), [24], notify_hour=hour)
+
+
+@pytest.mark.parametrize(("days", "text"), [(3, "3일 남음"), (0, "오늘")])
+def test_date_only_notification_counts_days(days, text):
+    due = datetime(2027, 1, 8, 23, 59, tzinfo=KST)
+    now = datetime(2027, 1, 8 - days, 9, 0, tzinfo=KST)
+
+    body = notification_body([Notification("id", "과제", "제출", due)], now)
+
+    assert body.splitlines()[0] == f"과제 · 제출: {text}"

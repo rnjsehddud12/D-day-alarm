@@ -5,7 +5,7 @@
 """
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path, PureWindowsPath
@@ -151,11 +151,13 @@ def _parse_milestones(raw: list[Any]) -> list[tuple[MilestoneInput, bool]]:
     """(단계, 종류를 직접 정했는지) 목록."""
     result = []
     for item in raw:
-        args = Args(item, ("title", "due", "kind"), "단계")
+        args = Args(item, ("title", "due", "kind", "auto_done"), "단계")
         kind = args.choice("kind", MilestoneKind)
         due = parse_due(args.text("due", required=True))
         title = args.text("title", required=True).strip()
-        result.append((MilestoneInput(title, due, kind or MilestoneKind.GOAL), kind is not None))
+        auto_done = args.flag("auto_done") or False
+        values = MilestoneInput(title, due, kind or MilestoneKind.GOAL, auto_done=auto_done)
+        result.append((values, kind is not None))
     return result
 
 
@@ -210,6 +212,7 @@ def _milestone_view(milestone: Milestone, now: datetime) -> dict[str, Any]:
         "due": local.isoformat(timespec="minutes") if timed else local.date().isoformat(),
         "dday": "완료" if milestone.done else dday_label(milestone.due, now),
         "done": milestone.done,
+        "auto_done": milestone.auto_done,
     }
 
 
@@ -282,8 +285,7 @@ def _merged(
 ) -> list[MilestoneInput]:
     """기존 단계 뒤에 새 단계를 더한다. 정하지 않은 종류는 날짜 순서로 정한다 (SPEC §5.3a)."""
     existing = [
-        (MilestoneInput(item.title, item.due, item.kind, item.id), False)
-        for item in (project.milestones if project else [])
+        (MilestoneInput.of(item), False) for item in (project.milestones if project else [])
     ]
     ordered = sorted([*existing, *new], key=lambda pair: pair[0].due)
     result = []
@@ -299,7 +301,7 @@ def _merged(
         elif not fixed and kind is MilestoneKind.GOAL and not last:
             # 목적지 뒤에 단계가 생기면 출발이나 경유로 바꾼다. 추가/수정 창과 같은 규칙이다.
             kind = MilestoneKind.START if first else MilestoneKind.WAYPOINT
-        result.append(MilestoneInput(item.title, item.due, kind, item.id))
+        result.append(replace(item, kind=kind))
     return result
 
 
@@ -393,13 +395,19 @@ def _update_milestone(context: Context, args: Args) -> dict[str, Any]:
     title, due = args.text("title"), args.text("due")
     new_due = parse_due(due) if due else target.due
     kind, done = args.choice("kind", MilestoneKind), args.flag("done")
+    auto_done = args.flag("auto_done")
     inputs = []
     for item in project.milestones:
+        values = MilestoneInput.of(item)
         if item is target:
-            new_title = item.title if title is None else title.strip() or DEFAULT_MILESTONE_TITLE
-            inputs.append(MilestoneInput(new_title, new_due, kind or item.kind, item.id))
-        else:
-            inputs.append(MilestoneInput(item.title, item.due, item.kind, item.id))
+            values = replace(
+                values,
+                title=item.title if title is None else title.strip() or DEFAULT_MILESTONE_TITLE,
+                due=new_due,
+                kind=kind or item.kind,
+                auto_done=item.auto_done if auto_done is None else auto_done,
+            )
+        inputs.append(values)
     _rewrite(project, inputs)
     if done is not None and done != target.done:
         set_milestone_done(target, done, context.now)
@@ -479,10 +487,20 @@ _CATEGORY = {"category": _string("분류", enum=list(Category))}
 _COLOR = {"color": _string("#RRGGBB. 생략하면 앱이 고른다")}
 _DUE = _string("YYYY-MM-DD(날짜만) 또는 YYYY-MM-DDTHH:MM(로컬 시각)")
 _KIND = _string("출발/경유/목적지. 생략하면 날짜 순서로 정한다", enum=list(MilestoneKind))
+_AUTO_DONE = {
+    "type": "boolean",
+    "description": "true면 때가 지났을 때 저절로 완료된다. 접수 시작, 설명회, 발표일처럼 "
+    "직접 끝낼 일이 아닌 일정에 쓴다. 제출이나 시험처럼 해야 하는 일은 false(기본)",
+}
 _MILESTONES = _array(
     {
         "type": "object",
-        "properties": {"title": _string("단계 이름"), "due": _DUE, "kind": _KIND},
+        "properties": {
+            "title": _string("단계 이름"),
+            "due": _DUE,
+            "kind": _KIND,
+            "auto_done": _AUTO_DONE,
+        },
         "required": ["title", "due"],
         "additionalProperties": False,
     },
@@ -563,7 +581,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "update_milestone": Command(
         _update_milestone,
-        "단계 하나의 이름, 날짜, 종류, 완료 여부를 바꾼다. 준 항목만 바뀐다.",
+        "단계 하나의 이름, 날짜, 종류, 완료 여부, 자동 완료를 바꾼다. 준 항목만 바뀐다.",
         {
             **_PROJECT_ID,
             "milestone_id": _string("단계 id"),
@@ -571,6 +589,7 @@ COMMANDS: dict[str, Command] = {
             "due": _DUE,
             "kind": _KIND,
             "done": {"type": "boolean", "description": "완료 여부"},
+            "auto_done": _AUTO_DONE,
         },
         ("project_id", "milestone_id"),
         destructive=True,

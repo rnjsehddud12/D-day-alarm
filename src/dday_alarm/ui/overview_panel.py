@@ -20,9 +20,10 @@ from dday_alarm.ui.views import (
     WEEKDAYS,
     DayEntryView,
     OverviewView,
-    entries_on,
     month_grid,
+    next_from,
     relative_day,
+    selected_entries,
     shift_month,
     upcoming_after,
     weekday_name,
@@ -328,11 +329,20 @@ class OverviewPanel(QWidget):
         relative = relative_day(day, self.view.today)
         self._text_right(painter, PADDING + CONTENT_WIDTH, center_y, relative, 11, color)
 
-        entries = entries_on(self.view, day)
+        entries = selected_entries(self.view, day)
         y = PREVIEW_TOP + 26
         if not entries:
             self._text(painter, PADDING, y + 14, theme.TEXT_DAY_EMPTY, 12, qcolor("faint"))
-            return y + 26
+            y += 26
+            # 오늘은 바로 아래 "다가오는 일정"이 같은 내용을 보여준다.
+            following = None if day == self.view.today else next_from(self.view, day)
+            if following is not None:
+                text = theme.TEXT_NEXT_FROM_DAY
+                self._text(painter, PADDING, y + 10, text, 11, qcolor("faint"))
+                area = QRectF(PADDING - 6, y + 18, CONTENT_WIDTH + 12, ENTRY_HEIGHT)
+                self._paint_entry(painter, following, area, ("entry", 0, following.project_id))
+                y += 18 + ENTRY_HEIGHT
+            return y
         for index, entry in enumerate(entries[:MAX_ENTRIES]):
             area = QRectF(PADDING - 6, y, CONTENT_WIDTH + 12, ENTRY_HEIGHT)
             self._paint_entry(painter, entry, area, ("entry", index, entry.project_id))
@@ -371,7 +381,7 @@ class OverviewPanel(QWidget):
         )
 
     def _paint_upcoming(self, painter: QPainter, y: float) -> None:
-        entries = upcoming_after(self.view, self.selected)
+        entries = upcoming_after(self.view, self.view.today)
         if not entries:
             return
         y += 12

@@ -15,8 +15,10 @@ from dday_alarm.ui.views import (
     entries_on,
     list_view,
     month_grid,
+    next_from,
     overview_view,
     relative_day,
+    selected_entries,
     shift_month,
     upcoming_after,
     weekday_name,
@@ -219,3 +221,56 @@ def test_list_marks_projects_due_on_selected_day(qtbot):
     content.overview.select(TODAY + timedelta(days=2))
 
     assert [row.is_marked() for row in content.row_widgets] == [False, True]
+
+
+def test_selected_day_counts_from_the_selected_day():
+    view = view_of(project("가", milestone(5, "제출"), milestone(5, "끝낸 일", done=True)))
+    day = TODAY + timedelta(days=5)
+
+    labels = [(entry.label, entry.urgency) for entry in selected_entries(view, day)]
+
+    assert labels == [("D-DAY", Urgency.TODAY), (theme.TEXT_STEP_DONE, Urgency.NONE)]
+
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [(3, ("제출", "D-2")), (-4, ("지난 일", "D-3")), (5, ("발표", "D-7")), (12, None)],
+)
+def test_next_deadline_is_counted_from_the_selected_day(day, expected):
+    view = view_of(
+        project(
+            "가",
+            milestone(-1, "지난 일"),
+            milestone(4, "끝낸 일", done=True),
+            milestone(5, "제출"),
+            milestone(12, "발표"),
+        )
+    )
+
+    entry = next_from(view, TODAY + timedelta(days=day))
+
+    assert (None if entry is None else (entry.title, entry.label)) == expected
+
+
+def test_upcoming_stays_on_today_when_another_day_is_selected(make_panel):
+    panel = make_panel(project("가", milestone(2), milestone(9)))
+
+    def upcoming():
+        return [key[2] for _, key in panel._hits if key[0] == "upcoming"]
+
+    before = upcoming()
+    click(panel, "day", TODAY + timedelta(days=5))
+
+    assert before == upcoming() == [TODAY + timedelta(days=2), TODAY + timedelta(days=9)]
+
+
+def test_empty_day_offers_the_next_deadline_except_today(qtbot, make_panel):
+    item = project("가", milestone(9))
+    panel = make_panel(item)
+    assert not any(key[0] == "entry" for _, key in panel._hits)
+
+    click(panel, "day", TODAY + timedelta(days=5))
+
+    with qtbot.waitSignal(panel.entry_clicked) as signal:
+        click(panel, "entry")
+    assert signal.args == [item.id]

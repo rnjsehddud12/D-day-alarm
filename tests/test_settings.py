@@ -7,8 +7,9 @@ from PySide6.QtWidgets import QApplication
 from dday_alarm import storage, winapi
 from dday_alarm.app import AppController
 from dday_alarm.models import AppData, DisplayMode, Milestone, Project, Settings, now_local
+from dday_alarm.ui import theme
 from dday_alarm.ui.edge_widget import EdgeWidget
-from dday_alarm.ui.settings_dialog import SettingsDialog, notify_label
+from dday_alarm.ui.settings_dialog import FONT_SIZE, SettingsDialog, notify_label
 
 
 def projects(count: int) -> list[Project]:
@@ -316,3 +317,30 @@ def test_edge_widget_follows_opacity(make_controller):
     controller.set_opacity(0.5)
 
     assert controller.overlay._background.alpha() == 128
+
+
+def test_dialog_fits_a_small_laptop_screen(make_dialog):
+    """1080p에 150% 배율이면 높이는 720이고, 작업 표시줄과 제목 표시줄을 빼면 약 640이 남는다."""
+    size = make_dialog().sizeHint()
+
+    assert size.height() <= 640
+    assert size.width() <= 520
+
+
+def test_dialog_uses_the_same_font_as_the_panels(make_dialog):
+    dialog = make_dialog()
+
+    for widget in (dialog.always_on_top_check, dialog.export_button, dialog.max_visible_spin):
+        assert widget.font().family() == theme.FONT_FAMILY
+        assert widget.font().pixelSize() == FONT_SIZE
+
+
+def test_notify_hour_is_shown_and_saved(make_dialog, make_controller):
+    assert make_dialog(Settings(notify_hour=20)).notify_hour_spin.value() == 20
+
+    controller = make_controller()
+    QTimer.singleShot(0, lambda: controller._settings_dialog.notify_hour_spin.setValue(7))
+    QTimer.singleShot(50, lambda: controller._settings_dialog.accept())
+    controller.open_settings()
+
+    assert storage.load().data.settings.notify_hour == 7

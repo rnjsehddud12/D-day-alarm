@@ -37,10 +37,12 @@ from dday_alarm.logic import (
 from dday_alarm.models import Category, Milestone, MilestoneKind, Project, Resource, ResourceType
 from dday_alarm.templates import Template, template_milestones
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import make_font
 from dday_alarm.ui.style import dialog_stylesheet
 from dday_alarm.ui.widgets import CheckBox
 
-DIALOG_WIDTH = 640
+DIALOG_WIDTH = 760
+FONT_SIZE = 13
 ROW_HEIGHT = 34
 MAX_VISIBLE_ROWS = 5
 REMOVE_BUTTON_SIZE = 26
@@ -51,7 +53,7 @@ START_TIME = time(0, 0)  # 시각을 켰을 때 처음 보이는 값
 
 
 class MilestoneRow(QWidget):
-    """단계 한 줄: 종류, 이름, 날짜, 시각, 삭제 버튼."""
+    """단계 한 줄: 종류, 이름, 날짜, 시각, 자동 완료, 삭제 버튼."""
 
     def __init__(
         self,
@@ -79,6 +81,9 @@ class MilestoneRow(QWidget):
         policy = self.time_edit.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.time_edit.setSizePolicy(policy)
+        self.auto_check = CheckBox(theme.TEXT_MILESTONE_AUTO)
+        self.auto_check.setToolTip(theme.TEXT_MILESTONE_AUTO_HINT)
+        self.auto_check.setChecked(milestone is not None and milestone.auto_done)
         self.remove_button = QPushButton("×", autoDefault=False)
         self.remove_button.setFixedSize(REMOVE_BUTTON_SIZE, REMOVE_BUTTON_SIZE)
         self.remove_button.setAccessibleName(theme.TEXT_MILESTONE_REMOVE)
@@ -107,6 +112,7 @@ class MilestoneRow(QWidget):
         layout.addWidget(self.date_edit)
         layout.addWidget(self.time_check)
         layout.addWidget(self.time_edit)
+        layout.addWidget(self.auto_check)
         layout.addWidget(self.remove_button)
 
     def kind(self) -> MilestoneKind:
@@ -127,6 +133,7 @@ class MilestoneRow(QWidget):
             due=due_from_local(self.date_edit.date().toPython(), self.due_time()),
             kind=self.kind(),
             id=self.milestone_id,
+            auto_done=self.auto_check.isChecked(),
         )
 
 
@@ -156,6 +163,7 @@ class ProjectDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_EDIT_PROJECT if project else theme.TEXT_NEW_PROJECT)
         self.setMinimumWidth(DIALOG_WIDTH)
+        self.setFont(make_font(FONT_SIZE))
         self.setStyleSheet(dialog_stylesheet())
         self._templates = templates or []
         self.category_combo = QComboBox()

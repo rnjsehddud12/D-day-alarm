@@ -3,11 +3,12 @@
 값 객체라서 == 로 비교할 수 있다. 내용이 같으면 화면을 다시 만들지 않는 데 쓴다.
 """
 
-from collections.abc import Collection
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
-from dday_alarm.board import JobResult, JobStage, board_groups, job_result
+from dday_alarm.board import JobStage, board_groups
 from dday_alarm.logic import (
     DdayInfo,
     Progress,
@@ -28,13 +29,15 @@ from dday_alarm.logic import (
 )
 from dday_alarm.models import (
     AppData,
-    Category,
     ProgressMode,
     Project,
     ProjectStatus,
     ResourceType,
 )
+from dday_alarm.storage import BackupInfo
 from dday_alarm.ui import theme
+
+PREVIEW_LIMIT = 5  # 목록에서 미리 보여주는 차후 단계 수
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,14 @@ class ResourceGroupView:
     resource_type: ResourceType
     count: int
     tooltip: str
+
+
+@dataclass(frozen=True, slots=True)
+class UpcomingStepView:
+    day: str
+    title: str
+    label: str
+    urgency: Urgency
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +68,8 @@ class ProjectRowView:
     progress: Progress | None
     groups: tuple[ResourceGroupView, ...]
     has_current_step: bool
+    upcoming: tuple[UpcomingStepView, ...] = ()  # 현재 단계 다음의 끝내지 않은 단계
+    upcoming_more: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +106,6 @@ class DetailView:
     progress_mode: ProgressMode
     milestones: tuple[MilestoneView, ...]
     resources: tuple[ResourceView, ...]
-    job_result: JobResult | None = None  # 채용 프로젝트만 결과를 고른다.
     # 메모가 바뀌어도 패널을 다시 만들지 않는다. 다시 만들면 입력 중인 커서가 사라진다.
     memo: str = field(default="", compare=False)
 
@@ -105,6 +117,26 @@ class StoredRowView:
     color: str
     status_text: str
     detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class BackupRowView:
+    path: Path
+    title: str
+    detail: str
+
+
+def backup_rows(backups: Iterable[BackupInfo], now: datetime) -> tuple[BackupRowView, ...]:
+    return tuple(
+        BackupRowView(
+            backup.path,
+            f"{format_day(backup.saved_at, now)} {backup.saved_at.astimezone(now.tzinfo):%H:%M}",
+            theme.TEXT_BACKUP_DETAIL.format(
+                kind=theme.BACKUP_KIND_NAMES[backup.prefix], count=backup.project_count
+            ),
+        )
+        for backup in backups
+    )
 
 
 def stored_rows(data: AppData, now: datetime) -> tuple[StoredRowView, ...]:
@@ -157,10 +189,26 @@ def _resource_groups(project: Project) -> tuple[ResourceGroupView, ...]:
     return tuple(groups)
 
 
+def _upcoming_steps(project: Project, now: datetime) -> tuple[UpcomingStepView, ...]:
+    steps = []
+    for milestone in [item for item in sorted_milestones(project) if not item.done][1:]:
+        local = milestone.due.astimezone(now.tzinfo)
+        steps.append(
+            UpcomingStepView(
+                day=f"{local.month}/{local.day:02d}",
+                title=milestone.title,
+                label=dday_label(milestone.due, now).split(" ")[0],
+                urgency=urgency_for_days(days_until(milestone.due, now)),
+            )
+        )
+    return tuple(steps)
+
+
 def list_rows(data: AppData, now: datetime) -> tuple[ProjectRowView, ...]:
     rows = []
     for project in sorted_active_projects(data.projects):
         info = dday_info(project, now, data.settings.dday_show_minutes)
+        upcoming = _upcoming_steps(project, now)
         rows.append(
             ProjectRowView(
                 project_id=project.id,
@@ -174,6 +222,8 @@ def list_rows(data: AppData, now: datetime) -> tuple[ProjectRowView, ...]:
                 progress=project_progress(project, now),
                 groups=_resource_groups(project),
                 has_current_step=info.milestone is not None,
+                upcoming=upcoming[:PREVIEW_LIMIT],
+                upcoming_more=max(0, len(upcoming) - PREVIEW_LIMIT),
             )
         )
     return tuple(rows)
@@ -264,6 +314,26 @@ def entries_on(view: OverviewView, day: date) -> list[DayEntryView]:
     return [entry for entry in view.entries if entry.day == day]
 
 
+def _counted_from(entry: DayEntryView, base: date) -> DayEntryView:
+    """남은 날짜를 오늘이 아니라 base부터 센다. 끝낸 단계는 "완료" 그대로다."""
+    if entry.done:
+        return entry
+    days = (entry.day - base).days
+    label = f"D-{days}" if days > 0 else "D-DAY"
+    return replace(entry, label=label, urgency=urgency_for_days(days))
+
+
+def selected_entries(view: OverviewView, day: date) -> list[DayEntryView]:
+    """고른 날의 단계. 남은 날짜는 고른 날 기준이다."""
+    return [_counted_from(entry, day) for entry in entries_on(view, day)]
+
+
+def next_from(view: OverviewView, day: date) -> DayEntryView | None:
+    """고른 날 다음에 오는 첫 마감. 남은 날짜는 고른 날 기준이다."""
+    entry = next(iter(upcoming_after(view, day, 1)), None)
+    return None if entry is None else _counted_from(entry, day)
+
+
 def upcoming_after(
     view: OverviewView, day: date, limit: int = UPCOMING_LIMIT
 ) -> list[DayEntryView]:
@@ -310,6 +380,11 @@ def detail_view(
                 subtitle=(
                     f"{theme.MILESTONE_KIND_NAMES[milestone.kind]} · "
                     f"{format_due(milestone.due, now)}"
+                    + (
+                        f" · {theme.TEXT_MILESTONE_AUTO_NOTE}"
+                        if milestone.auto_done and not milestone.done
+                        else ""
+                    )
                 ),
                 right=theme.TEXT_STEP_DONE if milestone.done else dday_label(milestone.due, now),
                 urgency=Urgency.NONE if milestone.done else urgency_for_days(days),
@@ -339,7 +414,6 @@ def detail_view(
             )
             for resource in project.resources
         ),
-        job_result=job_result(project) if project.category is Category.JOB else None,
         memo=project.memo,
     )
 
@@ -363,6 +437,9 @@ class BoardColumnView:
 def board_columns(data: AppData, now: datetime) -> tuple[BoardColumnView, ...]:
     columns = []
     for stage, projects in board_groups(data.projects).items():
+        # 결과는 앱에서 고르지 않는다. 파일에 적힌 것이 있을 때만 보여준다.
+        if not projects and stage in (JobStage.OFFER, JobStage.REJECTED):
+            continue
         cards = []
         for project in projects:
             info = dday_info(project, now)

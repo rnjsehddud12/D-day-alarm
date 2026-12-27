@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -20,11 +21,16 @@ from dday_alarm.logic import min_opacity
 from dday_alarm.models import DisplayMode, Settings, Theme
 from dday_alarm.storage import BACKUP_KEEP
 from dday_alarm.ui import theme
+from dday_alarm.ui.dday import make_font
 from dday_alarm.ui.overlay import SCROLL_ROWS
 from dday_alarm.ui.style import dialog_stylesheet
 from dday_alarm.ui.widgets import CheckBox, RadioButton
 
-DIALOG_WIDTH = 440
+DIALOG_WIDTH = 460
+FONT_SIZE = 13
+CAPTION_WIDTH = 104
+ROW_SPACING = 10
+GROUP_SPACING = 13
 MAX_VISIBLE_RANGE = (1, 10)
 OPACITY_RANGE = (40, 100)  # 퍼센트. 너무 투명하면 글자를 읽을 수 없다.
 OPACITY_STEP = 5
@@ -54,15 +60,18 @@ class SettingsDialog(QDialog):
     dday_minutes_changed = Signal(bool)
     hide_on_fullscreen_changed = Signal(bool)
     notify_offsets_changed = Signal(list)
+    notify_hour_changed = Signal(int)
     autostart_changed = Signal(bool)
     reset_position_clicked = Signal()
     export_clicked = Signal()
     import_clicked = Signal()
+    backups_clicked = Signal()
 
     def __init__(self, settings: Settings, autostart: bool, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(theme.TEXT_SETTINGS)
         self.setMinimumWidth(DIALOG_WIDTH)
+        self.setFont(make_font(FONT_SIZE))
         self.setStyleSheet(dialog_stylesheet())
         self._opacity = settings.opacity  # 테마 때문에 제한하기 전의 값
         theme_row = self._build_theme_row(settings.theme)
@@ -75,9 +84,11 @@ class SettingsDialog(QDialog):
         edge = settings.display_mode is DisplayMode.EDGE
         (self.edge_radio if edge else self.floating_radio).setChecked(True)
         self.edge_radio.toggled.connect(self.edge_mode_changed)
-        mode_row = QVBoxLayout()
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(20)
         mode_row.addWidget(self.floating_radio)
         mode_row.addWidget(self.edge_radio)
+        mode_row.addStretch(1)
 
         self.max_visible_spin = QSpinBox()
         self.max_visible_spin.setRange(*MAX_VISIBLE_RANGE)
@@ -101,6 +112,7 @@ class SettingsDialog(QDialog):
         limited_row.addWidget(QLabel(theme.TEXT_SHOW_LIMITED_TAIL))
         limited_row.addStretch(1)
         count_rows = QVBoxLayout()
+        count_rows.setSpacing(8)
         count_rows.addLayout(limited_row)
         count_rows.addWidget(self.show_all_radio)
 
@@ -113,6 +125,7 @@ class SettingsDialog(QDialog):
         self.opacity_slider.valueChanged.connect(self._on_opacity_moved)
         self.opacity_slider.sliderReleased.connect(self._on_opacity_released)
         opacity_row = QHBoxLayout()
+        opacity_row.setSpacing(10)
         opacity_row.addWidget(self.opacity_slider, 1)
         opacity_row.addWidget(self.opacity_label)
 
@@ -135,6 +148,7 @@ class SettingsDialog(QDialog):
         )
         self.notify_checks: dict[int, QCheckBox] = {}
         notify_row = QHBoxLayout()
+        notify_row.setSpacing(16)
         for value in hours:
             check = CheckBox(notify_label(value))
             check.setChecked(value in settings.default_notify_offsets_hours)
@@ -143,9 +157,24 @@ class SettingsDialog(QDialog):
             notify_row.addWidget(check)
         notify_row.addStretch(1)
 
+        self.notify_hour_spin = QSpinBox()
+        self.notify_hour_spin.setRange(0, 23)
+        self.notify_hour_spin.setValue(settings.notify_hour)
+        self.notify_hour_spin.setSuffix(theme.TEXT_NOTIFY_HOUR_SUFFIX)
+        self.notify_hour_spin.setAccessibleName(theme.TEXT_NOTIFY_HOUR)
+        self.notify_hour_spin.setToolTip(theme.TEXT_NOTIFY_HOUR_HINT)
+        self.notify_hour_spin.valueChanged.connect(self.notify_hour_changed)
+        hour_row = QHBoxLayout()
+        hour_row.setSpacing(8)
+        hour_row.addWidget(QLabel(theme.TEXT_NOTIFY_HOUR))
+        hour_row.addWidget(self.notify_hour_spin)
+        hour_row.addWidget(QLabel(theme.TEXT_NOTIFY_HOUR_TAIL))
+        hour_row.addStretch(1)
+
         self.autostart_check = self._check(theme.TEXT_AUTOSTART, autostart, self.autostart_changed)
         self.reset_position_button = QPushButton(theme.TEXT_RESET_POSITION, autoDefault=False)
         self.reset_position_button.clicked.connect(self.reset_position_clicked)
+        self.reset_position_button.setProperty("tone", "plain")
         reset_row = QHBoxLayout()
         reset_row.addWidget(self.reset_position_button)
         reset_row.addStretch(1)
@@ -154,32 +183,50 @@ class SettingsDialog(QDialog):
         self.export_button.clicked.connect(self.export_clicked)
         self.import_button = QPushButton(theme.TEXT_IMPORT, autoDefault=False)
         self.import_button.clicked.connect(self.import_clicked)
+        self.export_button.setProperty("tone", "plain")
+        self.import_button.setProperty("tone", "plain")
         data_buttons = QHBoxLayout()
+        data_buttons.setSpacing(8)
         data_buttons.addWidget(self.export_button)
         data_buttons.addWidget(self.import_button)
+        self.backups_button = QPushButton(theme.TEXT_BACKUPS, autoDefault=False)
+        self.backups_button.setProperty("tone", "plain")
+        self.backups_button.setToolTip(theme.TEXT_BACKUP_HINT.format(count=BACKUP_KEEP))
+        self.backups_button.clicked.connect(self.backups_clicked)
+        data_buttons.addWidget(self.backups_button)
         data_buttons.addStretch(1)
-        data_rows = QVBoxLayout()
-        data_rows.addLayout(data_buttons)
-        backup_hint = QLabel(theme.TEXT_BACKUP_HINT.format(count=BACKUP_KEEP))
-        backup_hint.setProperty("tone", "hint")
-        data_rows.addWidget(backup_hint)
 
-        form = QFormLayout()
-        form.addRow(theme.TEXT_THEME, theme_row)
-        form.addRow(theme.TEXT_DISPLAY_MODE, mode_row)
-        form.addRow(theme.TEXT_MAX_VISIBLE, count_rows)
-        form.addRow(theme.TEXT_OPACITY, opacity_row)
-        form.addRow("", self.always_on_top_check)
-        form.addRow("", self.dday_minutes_check)
-        form.addRow("", self.hide_on_fullscreen_check)
-        form.addRow(theme.TEXT_NOTIFY, notify_row)
-        form.addRow("", self.autostart_check)
-        form.addRow(theme.TEXT_POSITION, reset_row)
-        form.addRow(theme.TEXT_DATA, data_rows)
+        content = QVBoxLayout()
+        content.setContentsMargins(20, 18, 20, 20)
+        content.setSpacing(GROUP_SPACING)
+        look = self._add_group(content, theme.TEXT_GROUP_LOOK)
+        look.addRow(self._caption(theme.TEXT_THEME, theme_row.sizeHint().height()), theme_row)
+        look.addRow(self._caption(theme.TEXT_DISPLAY_MODE), mode_row)
+        look.addRow(
+            self._caption(theme.TEXT_MAX_VISIBLE, limited_row.sizeHint().height()), count_rows
+        )
+        look.addRow(self._caption(theme.TEXT_OPACITY), opacity_row)
+        look.addRow(self._caption(theme.TEXT_POSITION, reset_row.sizeHint().height()), reset_row)
+        behavior = self._add_group(content, theme.TEXT_GROUP_BEHAVIOR)
+        checks = QGridLayout()
+        checks.setVerticalSpacing(ROW_SPACING)
+        checks.addWidget(self.always_on_top_check, 0, 0)
+        checks.addWidget(self.hide_on_fullscreen_check, 0, 1)
+        checks.addWidget(self.autostart_check, 1, 0)
+        checks.addWidget(self.dday_minutes_check, 1, 1)
+        behavior.addRow(checks)
+        notify = self._add_group(content, theme.TEXT_NOTIFY)
+        notify.addRow(notify_row)
+        notify.addRow(hour_row)
+        self._add_group(content, theme.TEXT_DATA).addRow(data_buttons)
 
         self.close_button = QPushButton(theme.TEXT_CLOSE_WINDOW, default=True)
+        self.close_button.setProperty("tone", "plain")
         self.close_button.clicked.connect(self.accept)
-        buttons = QHBoxLayout()
+        footer = QFrame()
+        footer.setObjectName("footer")
+        buttons = QHBoxLayout(footer)
+        buttons.setContentsMargins(20, 10, 14, 10)
         saved_hint = QLabel(theme.TEXT_SETTINGS_SAVED_HINT)
         saved_hint.setProperty("tone", "hint")
         buttons.addWidget(saved_hint)
@@ -187,8 +234,40 @@ class SettingsDialog(QDialog):
         buttons.addWidget(self.close_button)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addLayout(buttons)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addLayout(content)
+        layout.addWidget(footer)
+
+    @staticmethod
+    def _add_group(content: QVBoxLayout, title: str) -> QFormLayout:
+        """굵은 제목이 달린 묶음. 첫 묶음이 아니면 위에 선을 긋는다."""
+        if content.count():
+            rule = QFrame()
+            rule.setObjectName("rule")
+            rule.setFixedHeight(1)
+            content.addWidget(rule)
+        heading = QLabel(title)
+        heading.setProperty("tone", "heading")
+        form = QFormLayout()
+        form.setVerticalSpacing(ROW_SPACING)
+        form.setHorizontalSpacing(16)
+        group = QVBoxLayout()
+        group.setSpacing(ROW_SPACING)
+        group.addWidget(heading)
+        group.addLayout(form)
+        content.addLayout(group)
+        return form
+
+    @staticmethod
+    def _caption(text: str, height: int = 0) -> QLabel:
+        """왼쪽 이름. height를 주면 오른쪽 첫 줄의 가운데에 맞춘다."""
+        label = QLabel(text)
+        label.setProperty("tone", "caption")
+        label.setMinimumWidth(CAPTION_WIDTH)
+        if height:
+            label.setFixedHeight(height)
+        return label
 
     def _build_theme_row(self, selected: Theme) -> QHBoxLayout:
         segments = QFrame()

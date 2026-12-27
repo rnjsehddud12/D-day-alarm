@@ -132,6 +132,7 @@ class Settings:
     always_on_top: bool = True
     dday_show_minutes: bool = False
     default_notify_offsets_hours: list[int] = field(default_factory=lambda: [72, 24, 3])
+    notify_hour: int = 9  # 날짜만 정한 마감을 알리는 시각(시)
     position: dict[str, Any] | None = None
     theme: Theme = Theme.DARK
     extra: dict[str, Any] = field(default_factory=dict)
@@ -157,6 +158,7 @@ class Settings:
                     defaults.default_notify_offsets_hours,
                 )
             ),
+            notify_hour=_get(data, "notify_hour", int, defaults.notify_hour),
             position=_get(data, "position", (dict, _NoneType), None),
             theme=_enum(data, "theme", Theme, defaults.theme),
             extra=_extra(cls, data),
@@ -169,6 +171,7 @@ class Milestone:
     kind: MilestoneKind = MilestoneKind.GOAL
     title: str
     due: datetime
+    auto_done: bool = False  # 접수 시작, 설명회처럼 때가 지나면 저절로 완료되는 일정
     done: bool = False
     done_at: datetime | None = None
     note: str = ""
@@ -182,6 +185,7 @@ class Milestone:
             kind=_enum(data, "kind", MilestoneKind),
             title=_get(data, "title", str),
             due=_datetime(data, "due"),
+            auto_done=_get(data, "auto_done", bool, False),
             done=_get(data, "done", bool, False),
             done_at=_optional_datetime(data, "done_at"),
             note=_get(data, "note", str, ""),

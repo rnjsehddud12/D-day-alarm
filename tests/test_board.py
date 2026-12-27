@@ -11,7 +11,6 @@ from dday_alarm.board import (
     board_groups,
     job_result,
     job_stage,
-    set_job_result,
 )
 from dday_alarm.models import (
     AppData,
@@ -24,7 +23,7 @@ from dday_alarm.models import (
 )
 from dday_alarm.ui import theme
 from dday_alarm.ui.shell import Mode
-from dday_alarm.ui.views import board_columns, detail_view
+from dday_alarm.ui.views import board_columns
 
 TITLES = ["서류 마감", "직무적성검사", "1차 면접", "임원 면접", "최종 발표"]
 
@@ -87,14 +86,6 @@ def test_unknown_result_is_pending(value):
     assert job_result(project) is JobResult.PENDING
 
 
-def test_set_result_keeps_other_job_fields():
-    project = job(result="pending")
-
-    set_job_result(project, JobResult.PASSED)
-
-    assert project.job == {"company": "회사", "result": "passed"}
-
-
 def test_board_has_only_job_projects_including_stored_ones_sorted_by_name():
     general = Project(name="일반", color="#000")
     archived = job("나 보관", status=ProjectStatus.ARCHIVED)
@@ -118,8 +109,6 @@ def test_board_view_columns_titles_and_card_details():
         "지원",
         "서류 합격",
         "면접",
-        "최종 합격",
-        "탈락",
     ]
     [card] = columns[0].cards
     assert card.active is False
@@ -127,14 +116,6 @@ def test_board_view_columns_titles_and_card_details():
     [interview] = columns[2].cards
     assert interview.active is True
     assert interview.detail.startswith("1차 면접 · ")
-
-
-def test_detail_view_offers_result_only_for_job_projects():
-    project = job(result="failed")
-    other = Project(name="가", color="#000")
-
-    assert detail_view(project, AppData(), now_local()).job_result is JobResult.FAILED
-    assert detail_view(other, AppData(), now_local()).job_result is None
 
 
 @pytest.fixture
@@ -182,23 +163,6 @@ def test_clicking_active_card_opens_its_detail(controller):
     assert controller.shell.detail_id == target.id
 
 
-def test_choosing_result_in_detail_saves_and_moves_card(controller):
-    target = controller._data.projects[0]
-    controller.open_detail(target.id)
-
-    controller.shell.panel.content().result_buttons[JobResult.PASSED].click()
-
-    assert job_stage(target) is JobStage.OFFER
-    assert storage.load().data.projects[0].job["result"] == "passed"
-    assert controller.shell.panel.content().view.job_result is JobResult.PASSED
-
-
-def test_general_project_detail_has_no_result_buttons(controller):
-    controller.open_detail(controller._data.projects[2].id)
-
-    assert not hasattr(controller.shell.panel.content(), "result_buttons")
-
-
 def test_category_can_be_changed_in_edit_dialog(controller):
     target = controller._data.projects[2]
 
@@ -227,3 +191,9 @@ def test_edit_dialog_shows_current_category(controller):
     controller.open_edit_project(controller._data.projects[0].id)
 
     assert seen == [Category.JOB.value]
+
+
+def test_result_columns_show_only_when_the_file_has_results():
+    columns = board_columns(AppData(projects=[job("LG", result="failed")]), now_local())
+
+    assert [column.title for column in columns] == ["지원", "서류 합격", "면접", "탈락"]

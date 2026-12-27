@@ -3,11 +3,12 @@
 from collections.abc import Collection
 from datetime import date
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QDragEnterEvent,
     QDragLeaveEvent,
     QDropEvent,
+    QEnterEvent,
     QPainter,
     QPaintEvent,
     QPalette,
@@ -19,6 +20,7 @@ from dday_alarm.ui.dday import BADGE_PADDING, baseline, make_font
 from dday_alarm.ui.drop import dropped_items
 from dday_alarm.ui.overlay import SCROLL_ROWS
 from dday_alarm.ui.overview_panel import HEADER_HEIGHT, CalendarState, OverviewPanel
+from dday_alarm.ui.step_preview import StepPreview
 from dday_alarm.ui.style import qcolor
 from dday_alarm.ui.views import ListView, ProjectRowView, entries_on
 from dday_alarm.ui.widgets import (
@@ -47,6 +49,7 @@ STATUS_WIDTH = 76
 ACTION_BAR_HEIGHT = 44
 RESOURCE_BUTTON_SIZE = QSize(22, 20)
 RESOURCE_ICON_SIZE = 14
+PREVIEW_DELAY_MS = 120  # 지나가기만 할 때는 뜨지 않게 한다.
 
 
 def make_dot(color: str, size: int = DOT_SIZE) -> QWidget:
@@ -58,14 +61,29 @@ def make_dot(color: str, size: int = DOT_SIZE) -> QWidget:
 
 
 class StepLine(QWidget):
-    """현재 단계와 마감 한 줄. 이름과 날짜의 색이 달라서 직접 그린다."""
+    """현재 단계와 마감 한 줄. 이름과 날짜의 색이 달라서 직접 그린다.
+
+    누르기는 처리하지 않으므로 행이 받는다.
+    """
+
+    hover_changed = Signal(bool)
 
     def __init__(self, view: ProjectRowView) -> None:
         super().__init__()
         self._view = view
         self.setFixedHeight(LINE_HEIGHT)
         self.setAccessibleName(view.line)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAccessibleDescription(
+            ", ".join(f"{step.day} {step.title} {step.label}" for step in view.upcoming)
+        )
+
+    def enterEvent(self, _event: QEnterEvent) -> None:
+        self.update()
+        self.hover_changed.emit(True)
+
+    def leaveEvent(self, _event: QEvent) -> None:
+        self.update()
+        self.hover_changed.emit(False)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
@@ -76,7 +94,13 @@ class StepLine(QWidget):
         if not self._view.step:
             parts = [(self._view.line, "faint")]
         else:
-            parts = [(self._view.step, "sub"), ("  ·  ", "ghost"), (self._view.due, "faint")]
+            # 더 볼 것이 있을 때만 밝아져서 미리보기가 있다는 것을 알린다.
+            active = self.underMouse() and self._view.upcoming
+            parts = [
+                (self._view.step, "text" if active else "sub"),
+                ("  ·  ", "ghost"),
+                (self._view.due, "sub" if active else "faint"),
+            ]
         x = 0
         for text, token in parts:
             shown = metrics.elidedText(text, Qt.TextElideMode.ElideRight, self.width() - x)
@@ -123,7 +147,8 @@ class ProjectRow(ClickableFrame):
         line_row = QHBoxLayout()
         line_row.setContentsMargins(TEXT_INDENT, 0, 2, 0)
         line_row.setSpacing(1)
-        line_row.addWidget(StepLine(view), 1)
+        self.step_line = StepLine(view)
+        line_row.addWidget(self.step_line, 1)
         for group in view.groups:
             button = IconButton(
                 RESOURCE_ICONS[group.resource_type],
@@ -251,6 +276,11 @@ class ExpandedList(QWidget):
         layout.addWidget(self._build_header())
         layout.addWidget(make_line())
 
+        self.preview = StepPreview(self)
+        self._preview_row: ProjectRow | None = None
+        self.preview_timer = QTimer(self, singleShot=True, interval=PREVIEW_DELAY_MS)
+        self.preview_timer.timeout.connect(self._show_preview)
+
         container = QWidget()
         self.row_widgets: list[ProjectRow] = []
         row_layout = QVBoxLayout(container)
@@ -261,6 +291,8 @@ class ExpandedList(QWidget):
         row_layout.addStretch(1)
         self.scroll = FitScrollArea(container, max_items=SCROLL_ROWS)
         layout.addWidget(self.scroll, 1)
+        # 스크롤하면 줄은 움직이는데 미리보기는 제자리에 남는다.
+        self.scroll.verticalScrollBar().valueChanged.connect(self._hide_preview)
 
         if selected:
             layout.addWidget(self._build_action_bar())
@@ -269,6 +301,20 @@ class ExpandedList(QWidget):
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
         return QSize(hint.width(), max(hint.height(), MIN_HEIGHT))
+
+    def _on_step_hovered(self, row: ProjectRow, hovered: bool) -> None:
+        if hovered and row.view.upcoming:
+            self._preview_row = row
+            self.preview_timer.start()
+        else:
+            self._hide_preview()
+
+    def _show_preview(self) -> None:
+        self.preview.show_for(self._preview_row.view, self._preview_row.step_line)
+
+    def _hide_preview(self) -> None:
+        self.preview_timer.stop()
+        self.preview.fade_out()
 
     def _mark_rows(self, day: date) -> None:
         due_ids = {entry.project_id for entry in entries_on(self.overview.view, day)}
@@ -322,6 +368,7 @@ class ExpandedList(QWidget):
         row.items_dropped.connect(
             lambda items, position: self.resources_dropped.emit(project_id, items, position)
         )
+        row.step_line.hover_changed.connect(lambda hovered: self._on_step_hovered(row, hovered))
         self.row_widgets.append(row)
         return row
 

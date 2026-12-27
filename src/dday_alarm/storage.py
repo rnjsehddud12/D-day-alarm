@@ -14,7 +14,7 @@ from dday_alarm.models import AppData
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DATA_DIR_ENV = "DDAY_ALARM_DATA_DIR"
 BACKUP_DIR_NAME = "backups"
 BACKUP_KEEP = 10  # 종류(날짜별, 가져오기 전, Claude 변경 전)마다 남기는 개수
@@ -59,12 +59,27 @@ def _migrate_v4_to_v5(raw: dict[str, Any]) -> dict[str, Any]:
     return {**raw, "settings": {"theme": "dark", **settings}}
 
 
+def _migrate_v5_to_v6(raw: dict[str, Any]) -> dict[str, Any]:
+    """알림 시각(settings.notify_hour)과 자동 완료(milestone.auto_done) 추가."""
+    projects = raw.get("projects", [])
+    for project in projects if isinstance(projects, list) else []:
+        milestones = project.get("milestones", []) if isinstance(project, dict) else []
+        for milestone in milestones if isinstance(milestones, list) else []:
+            if isinstance(milestone, dict):
+                milestone.setdefault("auto_done", False)
+    settings = raw.get("settings", {})
+    if not isinstance(settings, dict):
+        return raw  # 형식 오류는 로드 단계에서 손상으로 처리한다.
+    return {**raw, "settings": {"notify_hour": 9, **settings}}
+
+
 # {이전 버전: 다음 버전으로 올리는 함수}. 스키마를 바꿀 때 여기에 추가한다.
 MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     1: _migrate_v1_to_v2,
     2: _migrate_v2_to_v3,
     3: _migrate_v3_to_v4,
     4: _migrate_v4_to_v5,
+    5: _migrate_v5_to_v6,
 }
 
 # 파일 내용이 잘못되었을 때 나는 예외. OSError는 내용 문제가 아니므로 포함하지 않는다.
@@ -79,6 +94,14 @@ class InvalidDataError(ValueError):
 class LoadResult:
     data: AppData = field(default_factory=AppData)
     corrupt_backup: Path | None = None  # 손상 파일을 옮긴 위치. 있으면 UI가 사용자에게 알린다.
+
+
+@dataclass(frozen=True, slots=True)
+class BackupInfo:
+    path: Path
+    prefix: str  # 백업 종류
+    saved_at: datetime  # 이 내용이 마지막으로 저장된 때
+    project_count: int
 
 
 def data_dir() -> Path:
@@ -137,6 +160,22 @@ def read_export(source: Path) -> AppData:
         return _parse(source.read_text(encoding="utf-8-sig"))
     except _INVALID_CONTENT_ERRORS as error:
         raise InvalidDataError(str(error)) from error
+
+
+def list_backups() -> list[BackupInfo]:
+    """되돌릴 수 있는 백업. 최근 상태부터. 읽을 수 없는 파일은 뺀다."""
+    backups = []
+    for prefix in (DAILY_BACKUP_PREFIX, IMPORT_BACKUP_PREFIX, CLAUDE_BACKUP_PREFIX):
+        for path in backup_dir().glob(f"{prefix}[0-9]*.json"):
+            try:
+                count = len(read_export(path).projects)
+                # 날짜별 백업은 원본의 수정 시각까지 복사하므로 이름보다 정확하다.
+                saved_at = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+            except (InvalidDataError, OSError) as error:
+                logger.warning("백업을 읽지 못했습니다 (%s): %s", path, error)
+                continue
+            backups.append(BackupInfo(path, prefix, saved_at, count))
+    return sorted(backups, key=lambda backup: backup.saved_at, reverse=True)
 
 
 def backup_before_import(data: AppData) -> Path:

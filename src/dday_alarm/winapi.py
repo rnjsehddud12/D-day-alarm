@@ -50,14 +50,32 @@ def autostart_command() -> str:
     return f'"{interpreter}" -m dday_alarm'
 
 
-def is_autostart_enabled() -> bool:
-    """등록된 명령이 지금 실행 파일과 같을 때만 켜진 것으로 본다. 폴더를 옮기면 다시 켜야 한다."""
+def _registered_command() -> str | None:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            value, _ = winreg.QueryValueEx(key, AUTOSTART_VALUE)
+            return str(winreg.QueryValueEx(key, AUTOSTART_VALUE)[0])
     except FileNotFoundError:
+        return None
+
+
+def is_autostart_enabled() -> bool:
+    """등록된 명령이 지금 실행 파일과 같을 때만 켜진 것으로 본다."""
+    return _registered_command() == autostart_command()
+
+
+def repair_autostart() -> bool:
+    """폴더를 옮겨 등록된 실행 파일이 사라졌으면 지금 위치로 다시 등록한다. 고쳤으면 True.
+
+    등록된 파일이 아직 있으면 다른 곳의 앱을 일부러 등록한 것일 수 있으므로 두고, 꺼져 있으면
+    켜지 않는다.
+    """
+    command = _registered_command()
+    if command is None or not command.startswith('"') or command == autostart_command():
         return False
-    return value == autostart_command()
+    if Path(command.split('"')[1]).exists():
+        return False
+    set_autostart(True)
+    return True
 
 
 def set_autostart(enabled: bool) -> None:

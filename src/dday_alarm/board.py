@@ -33,16 +33,11 @@ def job_result(project: Project) -> JobResult:
         return JobResult.PENDING
 
 
-def set_job_result(project: Project, result: JobResult) -> None:
-    # 회사, 직무 같은 다른 값은 그대로 둔다.
-    project.job = {**(project.job or {}), "result": result.value}
-
-
 def job_stage(project: Project) -> JobStage:
     """결과를 정했으면 결과, 아니면 지금 단계의 위치로 정한다.
 
     - 지금 단계까지 이름에 '면접'이 들어간 단계가 있으면 면접
-    - 첫 단계(보통 서류 마감)를 지났으면 서류 합격
+    - 첫 단계(보통 서류 마감)를 지났으면 서류 합격. 지나가면 저절로 완료되는 일정은 세지 않는다
     - 그 전이면 지원
     """
     result = job_result(project)
@@ -57,7 +52,7 @@ def job_stage(project: Project) -> JobStage:
     position = milestones.index(current) if current is not None else len(milestones) - 1
     if any(INTERVIEW_WORD in milestone.title for milestone in milestones[: position + 1]):
         return JobStage.INTERVIEW
-    if position >= 1:
+    if any(not milestone.auto_done for milestone in milestones[:position]):
         return JobStage.DOCUMENT_PASSED
     return JobStage.APPLIED
 

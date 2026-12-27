@@ -116,3 +116,32 @@ def test_packaged_app_registers_its_own_exe(monkeypatch):
     monkeypatch.setattr(sys, "executable", r"C:\Apps\DdayAlarm\DdayAlarm.exe")
 
     assert winapi.autostart_command() == r'"C:\Apps\DdayAlarm\DdayAlarm.exe"'
+
+
+def register(command: str) -> None:
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, winapi.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, winapi.AUTOSTART_VALUE, 0, winreg.REG_SZ, command)
+
+
+def test_autostart_is_repaired_when_registered_program_is_gone(tmp_path):
+    register(f'"{tmp_path / "옮기기 전" / "pythonw.exe"}" -m dday_alarm')
+
+    assert winapi.repair_autostart() is True
+    assert winapi.is_autostart_enabled()
+    assert winapi.repair_autostart() is False
+
+
+def test_autostart_repair_never_turns_it_on():
+    assert winapi.repair_autostart() is False
+    assert not winapi.is_autostart_enabled()
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_autostart_of_another_existing_or_unknown_command_is_left_alone(tmp_path, quoted):
+    other = tmp_path / "DdayAlarm.exe"
+    other.touch()
+    command = f'"{other}"' if quoted else r"C:\gone\DdayAlarm.exe"
+    register(command)
+
+    assert winapi.repair_autostart() is False
+    assert read_registered_value() == command

@@ -64,6 +64,7 @@ D-day-alarm/
 │     ├─ theme.py        # 문구 상수, 지금 테마의 색 고르기                    ← Qt 금지
 │     ├─ tokens.py       # 두 테마의 색 값 (디자인에서 생성, 직접 고치지 않음)
 │     ├─ style.py        # 색을 QColor와 팔레트로 바꾸기, 테마 적용
+│     ├─ icon.py         # 앱 아이콘 그리기 (창, 트레이, exe 공용)
 │     ├─ dday.py         # D-day 글자와 배지 그리기 (모든 화면 공용)
 │     ├─ views.py        # 화면에 그릴 값 계산                                 ← Qt 금지
 │     ├─ overlay.py      # 접힌 위젯 (떠 있는 위젯)
@@ -71,6 +72,8 @@ D-day-alarm/
 │     ├─ shell.py        # 접힘 ↔ 목록 ↔ 상세 전환, 호버 타이머, 패널 창
 │     ├─ expanded_list.py  # 펼친 목록 (왼쪽 개요 + 오른쪽 목록)
 │     ├─ overview_panel.py # 요약, 미니 달력, 다가오는 일정
+│     ├─ step_preview.py # 목록에서 차후 단계 미리보기
+│     ├─ backup_dialog.py # 백업 목록에서 되돌리기
 │     ├─ detail_panel.py
 │     ├─ widgets.py      # 패널 공용 부품 (아이콘 버튼, 진행도 막대 등)
 │     └─ project_dialog.py
